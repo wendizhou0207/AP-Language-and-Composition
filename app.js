@@ -31,6 +31,17 @@
   const AI_GRADE_REPO_ISSUES_URL = "https://github.com/wendizhou0207/AP-Language-and-Composition/issues/new";
   const AI_GRADE_LABEL = "ap-grade";
   const AI_GRADE_MAX_URL_LEN = 6500;
+  const WORKER_URL_KEY = "ap_lang_worker_url_v1";
+  const WORKER_PASSCODE_KEY = "ap_lang_worker_passcode_v1";
+  const WORKER_PASSCODE_SESSION_KEY = "ap_lang_worker_passcode_session_v1";
+  const WORKER_PUBLIC_DEVICE_KEY = "ap_lang_worker_public_device_v1";
+  const PROMPT_CONTEXT_MAX_CHARS = 18000;
+
+  let inMemoryWorkerPasscode = "";
+  let workerSettingsExpanded = true;
+  let activeAiModalTab = "instant";
+  let lastInstantGradeData = null;
+  let lastInstantGradeEssay = "";
 
   const $ = (id) => document.getElementById(id);
 
@@ -600,7 +611,7 @@
           <strong>${escapeHtml(frq.title)} — Response</strong>
           <div class="editor-meta-right">
             <span>Word count: <strong id="liveWordCount">${wordCount(curText)}</strong></span>
-            <button id="frqWorkspaceAiGradeBtn" class="btn btn-small btn-ai-grade" type="button">✦ AI AP Reader 批改 (GitHub)</button>
+            <button id="frqWorkspaceAiGradeBtn" class="btn btn-small btn-ai-grade" type="button">✦ AI 实时批改 / AP Reader</button>
           </div>
         </div>
         <textarea id="essayEditor" class="essay-textarea" placeholder="Write your ${escapeHtml(frq.type)} essay here...">${escapeHtml(curText)}</textarea>
@@ -936,7 +947,7 @@
       <div class="card">
         <div class="frq-review-head">
           <h3>${escapeHtml(frq.title)} — Your Response (${wordCount(essay)} words · Self-score: A${s.A} B${s.B} C${s.C} = ${s.A + s.B + s.C}/6)</h3>
-          <button id="frqReviewAiGradeBtn" class="btn btn-small btn-ai-grade" type="button">✦ AI AP Reader 批改 (GitHub)</button>
+          <button id="frqReviewAiGradeBtn" class="btn btn-small btn-ai-grade" type="button">✦ AI 实时批改 / AP Reader</button>
         </div>
         <div class="essay-box">${essay ? escapeHtml(essay) : "<em class='muted'>(No essay written in this session.)</em>"}</div>
         <details class="model-details" open>
@@ -1007,7 +1018,95 @@ ${frqBlocks}`;
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
-  /* -------- AI AP Reader Grader (Option 3: GitHub Actions Issue) -------- */
+  /* -------- AI AP Reader Grader (Tab 1: Instant Worker + Tab 2: GitHub Issue Backup) -------- */
+  function normalizeWorkerUrl(raw) {
+    const trimmed = String(raw || "").trim().replace(/\/+$/, "");
+    if (!trimmed) return "";
+    if (!/^https?:\/\//i.test(trimmed)) return "";
+    return trimmed;
+  }
+
+  function stripHtmlToText(html) {
+    return String(html || "")
+      .replace(/<svg[\s\S]*?<\/svg>/gi, "\n[Visual/Chart Source]\n")
+      .replace(/<(script|style)[\s\S]*?<\/\1>/gi, "")
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/(p|div|li|tr|h[1-6]|blockquote)>/gi, "\n")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&nbsp;/gi, " ")
+      .replace(/&amp;/gi, "&")
+      .replace(/&lt;/gi, "<")
+      .replace(/&gt;/gi, ">")
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;|&apos;/gi, "'")
+      .replace(/&mdash;/gi, "—")
+      .replace(/&ndash;/gi, "–")
+      .replace(/[ \t]+\n/g, "\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .replace(/[ \t]{2,}/g, " ")
+      .trim();
+  }
+
+  function buildPromptContext(examObj, questionId) {
+    const ex = examObj || getExam();
+    const qid = ["Q1", "Q2", "Q3"].includes(questionId) ? questionId : "Q1";
+    const frqs = (ex && Array.isArray(ex.frqs)) ? ex.frqs : [];
+    const frq = frqs.find((f) => f && f.id === qid) || frqs[qid === "Q2" ? 1 : (qid === "Q3" ? 2 : 0)];
+    if (!frq) return "";
+
+    const parts = [];
+    if (frq.promptTitle) parts.push(`### ${frq.promptTitle}`);
+    if (frq.promptIntro) parts.push(frq.promptIntro);
+    if (frq.promptBody) parts.push(frq.promptBody);
+    if (frq.promptTask) parts.push(`TASK:\n${frq.promptTask}`);
+
+    if (qid === "Q1" && Array.isArray(frq.sources) && frq.sources.length) {
+      parts.push("\n### SYNTHESIS SOURCES");
+      frq.sources.forEach((src) => {
+        if (!src) return;
+        const label = src.label || "Source";
+        const citation = src.citation ? ` (${src.citation})` : "";
+        const text = stripHtmlToText(src.contentHtml || src.text || "");
+        parts.push(`\n--- ${label}${citation} ---\n${text}`);
+      });
+    } else if (qid === "Q2") {
+      if (frq.passageAttribution) parts.push(`\nPASSAGE ATTRIBUTION:\n${frq.passageAttribution}`);
+      if (Array.isArray(frq.passageParagraphs) && frq.passageParagraphs.length) {
+        parts.push("\n### PASSAGE TEXT");
+        frq.passageParagraphs.forEach((p, idx) => {
+          parts.push(`[¶${idx + 1}] ${String(p || "").trim()}`);
+        });
+      }
+    }
+
+    const combined = parts.filter(Boolean).join("\n\n").trim();
+    if (combined.length > PROMPT_CONTEXT_MAX_CHARS) {
+      return combined.slice(0, PROMPT_CONTEXT_MAX_CHARS - 32).trimEnd() + "\n\n[... truncated for length ...]";
+    }
+    return combined;
+  }
+
+  function buildInstantGradePayload({ exam, examId, examTitle, question, scope, selfScore, essay }) {
+    const ex = exam || getExam(examId);
+    const cleanExamId = String(examId || (ex && ex.id) || activeExamId || "mock_exam_01").trim();
+    const cleanExamTitle = String(examTitle || (ex && ex.title) || cleanExamId).trim();
+    const cleanQuestion = ["Q1", "Q2", "Q3"].includes(question) ? question : "Q1";
+    const cleanScope = scope === "Intro + BP1" ? "Intro + BP1" : "Full Essay";
+    const cleanSelfScore = String(selfScore || "").trim() || "N/A";
+    const verbatimEssay = String(essay ?? "");
+    const promptContext = buildPromptContext(ex, cleanQuestion);
+
+    return {
+      exam_id: cleanExamId,
+      exam_title: cleanExamTitle,
+      question: cleanQuestion,
+      scope: cleanScope,
+      self_score: cleanSelfScore,
+      essay: verbatimEssay,
+      prompt_context: promptContext
+    };
+  }
+
   function buildAiGradeIssuePayload({ examId, examTitle, question, scope, selfScore, essay }) {
     const cleanExamId = String(examId || activeExamId || "mock_exam_01").trim();
     const cleanExamTitle = String(examTitle || cleanExamId).trim();
@@ -1064,12 +1163,750 @@ ${frqBlocks}`;
     };
   }
 
+  function computePassesSummary(passes) {
+    if (!Array.isArray(passes) || !passes.length) {
+      return { formatted: "N/A", consistent: false, label: "3-Pass: N/A" };
+    }
+    const tuples = passes.map((p) => {
+      const a = p && p.A !== undefined ? p.A : "?";
+      const b = p && p.B !== undefined ? p.B : "?";
+      const c = p && p.C !== undefined ? p.C : "?";
+      return `${a}-${b}-${c}`;
+    });
+    const allSame = tuples.every((t) => t === tuples[0]);
+    return {
+      formatted: tuples.join(" | "),
+      consistent: allSame,
+      label: `3-Pass: ${tuples.join(" / ")} (${allSame ? "100% 一致" : "中位数校准"})`
+    };
+  }
+
+  function normalizeReportData(data) {
+    const safe = (data && typeof data === "object") ? data : {};
+    const meta = (safe.meta && typeof safe.meta === "object") ? safe.meta : {};
+    const report = (safe.report && typeof safe.report === "object") ? safe.report : {};
+    const rr = (report.row_reasoning && typeof report.row_reasoning === "object") ? report.row_reasoning : {};
+    const fin = (report.final && typeof report.final === "object") ? report.final : {};
+
+    const scoreA = fin.A !== undefined ? fin.A : (rr.A && rr.A.score !== undefined ? rr.A.score : "—");
+    const scoreB = fin.B !== undefined ? fin.B : (rr.B && rr.B.score !== undefined ? rr.B.score : "—");
+    const scoreC = fin.C !== undefined ? fin.C : (rr.C && rr.C.score !== undefined ? rr.C.score : "—");
+    const total = fin.total !== undefined
+      ? fin.total
+      : (typeof scoreA === "number" && typeof scoreB === "number" && typeof scoreC === "number" ? scoreA + scoreB + scoreC : "—");
+
+    return {
+      modelUsed: safe.model_used || "Gemini AP Reader",
+      meta: {
+        exam_id: meta.exam_id || "—",
+        exam_title: meta.exam_title || meta.exam_id || "AP Lang FRQ",
+        question: meta.question || "Q1",
+        scope: meta.scope || "Full Essay",
+        word_count: meta.word_count !== undefined ? meta.word_count : "—",
+        self_score: meta.self_score || "N/A",
+        anchors_used: Array.isArray(meta.anchors_used) ? meta.anchors_used : []
+      },
+      report: {
+        passes: Array.isArray(report.passes) ? report.passes : [],
+        final: { A: scoreA, B: scoreB, C: scoreC, total },
+        ap_band: report.ap_band || "—",
+        summary_zh: report.summary_zh || "",
+        row_reasoning: {
+          A: (rr.A && typeof rr.A === "object") ? rr.A : null,
+          B: (rr.B && typeof rr.B === "object") ? rr.B : null,
+          C: (rr.C && typeof rr.C === "object") ? rr.C : null
+        },
+        paragraph_feedback: Array.isArray(report.paragraph_feedback) ? report.paragraph_feedback : [],
+        mechanics_table: Array.isArray(report.mechanics_table) ? report.mechanics_table : [],
+        rewrites: Array.isArray(report.rewrites) ? report.rewrites.slice(0, 3) : [],
+        top_fixes: Array.isArray(report.top_fixes) ? report.top_fixes : [],
+        gap_vs_official_sample: report.gap_vs_official_sample || null,
+        next_practice_focus: report.next_practice_focus || null
+      }
+    };
+  }
+
+  function renderInstantReportHtml(rawData) {
+    const norm = normalizeReportData(rawData);
+    const { meta, report, modelUsed } = norm;
+    const passInfo = computePassesSummary(report.passes);
+    const anchorsList = report.gap_vs_official_sample && Array.isArray(report.gap_vs_official_sample.anchors) && report.gap_vs_official_sample.anchors.length
+      ? report.gap_vs_official_sample.anchors
+      : meta.anchors_used;
+
+    const rowDefs = [
+      { key: "A", title: "Row A — Thesis (论点)", max: 1 },
+      { key: "B", title: "Row B — Evidence & Commentary (论据与分析)", max: 4 },
+      { key: "C", title: "Row C — Sophistication (思维深度与修辞)", max: 1 }
+    ];
+
+    const rowCardsHtml = rowDefs.map((rd) => {
+      const item = report.row_reasoning[rd.key];
+      const sc = item && item.score !== undefined ? item.score : report.final[rd.key];
+      if (!item) {
+        return `<div class="ai-row-card"><div class="ai-row-head"><strong>${rd.title}</strong><span class="pill pill-navy">${escapeHtml(sc)} / ${rd.max}</span></div><p class="muted small-tip" style="margin:0;">No detailed reasoning returned for Row ${rd.key}.</p></div>`;
+      }
+      return `
+        <div class="ai-row-card">
+          <div class="ai-row-head">
+            <strong>${rd.title}</strong>
+            <span class="pill ${Number(sc) >= rd.max ? "pill-green" : (Number(sc) > 0 ? "pill-blue" : "pill-amber")}">${escapeHtml(sc)} / ${rd.max}</span>
+          </div>
+          ${item.quote ? `<blockquote class="ai-quote-box">“${escapeHtml(item.quote)}”</blockquote>` : ""}
+          ${item.rule ? `<div class="ai-rule-line"><strong>Official Rule:</strong> ${escapeHtml(item.rule)}</div>` : ""}
+          ${item.explanation_en ? `<p class="ai-bilingual-en">${escapeHtml(item.explanation_en)}</p>` : ""}
+          ${item.explanation_zh ? `<p class="ai-bilingual-zh"><strong>中文点评：</strong>${escapeHtml(item.explanation_zh)}</p>` : ""}
+        </div>`;
+    }).join("");
+
+    const paraHtml = report.paragraph_feedback.length
+      ? `<div class="ai-section-card">
+          <h4>Paragraph-by-Paragraph Feedback / 分段诊断</h4>
+          <div class="ai-para-grid">
+            ${report.paragraph_feedback.map((pf) => `
+              <div class="ai-para-card">
+                <strong>${escapeHtml(pf && pf.paragraph ? pf.paragraph : "Paragraph")}</strong>
+                ${pf && pf.strengths ? `<div><span class="pill pill-green">亮点</span> ${escapeHtml(pf.strengths)}</div>` : ""}
+                ${pf && pf.improvements ? `<div><span class="pill pill-amber">改进</span> ${escapeHtml(pf.improvements)}</div>` : ""}
+              </div>`).join("")}
+          </div>
+        </div>`
+      : "";
+
+    const mechHtml = report.mechanics_table.length
+      ? `<div class="ai-section-card">
+          <h4>Mechanics &amp; Grammar Corrections / 语言与语法纠错</h4>
+          <div class="ai-table-wrap">
+            <table class="ai-mech-table">
+              <thead><tr><th>Original (原文)</th><th>Correction (修改建议)</th><th>Rule / Explanation (语法要点)</th></tr></thead>
+              <tbody>
+                ${report.mechanics_table.map((m) => `
+                  <tr>
+                    <td class="ai-mech-orig">${escapeHtml(m && m.original)}</td>
+                    <td class="ai-mech-fix">${escapeHtml(m && m.correction)}</td>
+                    <td>${escapeHtml(m && m.rule)}</td>
+                  </tr>`).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>`
+      : "";
+
+    const rewritesHtml = report.rewrites.length
+      ? `<div class="ai-section-card">
+          <h4>Sentence-Level Rewrites (Before → After) / 逐句升级示范</h4>
+          <div class="ai-rewrites-list">
+            ${report.rewrites.map((rw, idx) => `
+              <div class="ai-rewrite-card">
+                <strong>${escapeHtml((rw && rw.label) || `Rewrite #${idx + 1}`)}</strong>
+                <div class="ai-rewrite-diff">
+                  <div class="ai-rewrite-before"><span class="ai-rewrite-tag">Before (原文)</span>${escapeHtml(rw && rw.original)}</div>
+                  <div class="ai-rewrite-after"><span class="ai-rewrite-tag">After (升级版)</span>${escapeHtml(rw && rw.improved)}</div>
+                </div>
+                ${rw && rw.why_zh ? `<p class="ai-bilingual-zh"><strong>中文解析：</strong>${escapeHtml(rw.why_zh)}</p>` : ""}
+              </div>`).join("")}
+          </div>
+        </div>`
+      : "";
+
+    const fixesHtml = report.top_fixes.length
+      ? `<div class="ai-section-card">
+          <h4>Top High-ROI Fixes / 提分优先级建议</h4>
+          <div class="ai-fixes-list">
+            ${report.top_fixes.map((fx, idx) => `
+              <div class="ai-fix-card">
+                <div class="ai-fix-head">
+                  <strong>${idx + 1}. ${escapeHtml(fx && fx.title ? fx.title : "Action Item")}</strong>
+                  ${fx && fx.impact ? `<span class="pill pill-amber">${escapeHtml(fx.impact)}</span>` : ""}
+                </div>
+                ${fx && fx.detail_en ? `<p class="ai-bilingual-en">${escapeHtml(fx.detail_en)}</p>` : ""}
+                ${fx && fx.detail_zh ? `<p class="ai-bilingual-zh">${escapeHtml(fx.detail_zh)}</p>` : ""}
+              </div>`).join("")}
+          </div>
+        </div>`
+      : "";
+
+    let anchorHtml = "";
+    const gap = report.gap_vs_official_sample;
+    if (gap || anchorsList.length) {
+      const gapEn = typeof gap === "string" ? gap : (gap && gap.comparison_en) || "";
+      const gapZh = (gap && typeof gap === "object" && gap.comparison_zh) || "";
+      anchorHtml = `
+        <div class="ai-section-card">
+          <h4>Official Sample Anchor Comparison / 官方样例对标</h4>
+          ${anchorsList.length ? `<div class="ai-meta-pills">${anchorsList.map((a) => `<span class="pill pill-navy">${escapeHtml(a)}</span>`).join("")}</div>` : ""}
+          ${gapEn ? `<p class="ai-bilingual-en">${escapeHtml(gapEn)}</p>` : ""}
+          ${gapZh ? `<p class="ai-bilingual-zh">${escapeHtml(gapZh)}</p>` : ""}
+        </div>`;
+    }
+
+    let focusHtml = "";
+    const focus = report.next_practice_focus;
+    if (focus) {
+      const focusEn = typeof focus === "string" ? focus : (focus.en || "");
+      const focusZh = typeof focus === "object" ? (focus.zh || "") : "";
+      if (focusEn || focusZh) {
+        focusHtml = `
+          <div class="ai-focus-callout">
+            <h4>🎯 Next Practice Focus / 下一步精练重点</h4>
+            ${focusEn ? `<p class="ai-bilingual-en">${escapeHtml(focusEn)}</p>` : ""}
+            ${focusZh ? `<p class="ai-bilingual-zh" style="background:rgba(255,255,255,0.75);">${escapeHtml(focusZh)}</p>` : ""}
+          </div>`;
+      }
+    }
+
+    return `
+      <div class="ai-report-actions">
+        <div class="ai-report-actions-left">
+          <span>✅ AP Reader 诊断报告已生成</span>
+          <span id="aiReportActionStatus" class="copy-status"></span>
+        </div>
+        <div class="ai-report-actions-right">
+          <button id="aiReportPrintBtn" class="btn btn-small btn-primary" type="button">🖨️ 打印 / 保存批改 PDF</button>
+          <button id="aiReportCopyMdBtn" class="btn btn-small btn-outline" type="button">📋 复制 Markdown 报告</button>
+        </div>
+      </div>
+
+      <div class="ai-hero-grid">
+        <div class="ai-hero-card ai-hero-total">
+          <span class="ai-hero-label">Final AP Score</span>
+          <div class="ai-hero-score">${escapeHtml(report.final.total)} / 6</div>
+          <span class="ai-hero-sub">AP Band: ${escapeHtml(report.ap_band)}</span>
+        </div>
+        <div class="ai-hero-card">
+          <span class="ai-hero-label">Row A · Thesis</span>
+          <div class="ai-hero-score">${escapeHtml(report.final.A)} / 1</div>
+          <span class="ai-hero-sub">Defensible Claim</span>
+        </div>
+        <div class="ai-hero-card">
+          <span class="ai-hero-label">Row B · Evidence</span>
+          <div class="ai-hero-score">${escapeHtml(report.final.B)} / 4</div>
+          <span class="ai-hero-sub">Evidence &amp; Commentary</span>
+        </div>
+        <div class="ai-hero-card">
+          <span class="ai-hero-label">Row C · Sophistication</span>
+          <div class="ai-hero-score">${escapeHtml(report.final.C)} / 1</div>
+          <span class="ai-hero-sub">Complexity &amp; Style</span>
+        </div>
+      </div>
+
+      <div class="ai-meta-pills">
+        <span class="pill ${passInfo.consistent ? "pill-green" : "pill-amber"}">${escapeHtml(passInfo.label)}</span>
+        <span class="pill pill-blue">${escapeHtml(meta.question)} · ${escapeHtml(meta.scope)}</span>
+        <span class="pill pill-soft">${escapeHtml(meta.word_count)} words</span>
+        <span class="pill pill-soft">Self-Score: ${escapeHtml(meta.self_score)}</span>
+        <span class="pill pill-navy">Model: ${escapeHtml(modelUsed)}</span>
+      </div>
+
+      ${report.summary_zh ? `
+        <div class="ai-section-card ai-summary-card">
+          <h4>Executive Summary / 总体评价（中文）</h4>
+          <p class="ai-summary-text">${escapeHtml(report.summary_zh)}</p>
+        </div>` : ""}
+
+      <div class="ai-section-card">
+        <h4>Row-by-Row Official Rubric Reasoning / 分项评分依据</h4>
+        <div class="ai-row-list">${rowCardsHtml}</div>
+      </div>
+
+      ${paraHtml}
+      ${mechHtml}
+      ${rewritesHtml}
+      ${fixesHtml}
+      ${anchorHtml}
+      ${focusHtml}
+    `;
+  }
+
+  function buildReportMarkdown(rawData) {
+    const norm = normalizeReportData(rawData);
+    const { meta, report, modelUsed } = norm;
+    const passInfo = computePassesSummary(report.passes);
+    const lines = [
+      `# AP English Language — AI AP Reader Diagnostic Report`,
+      `- **Exam:** ${meta.exam_title} (\`${meta.exam_id}\`)`,
+      `- **Question:** ${meta.question} | **Scope:** ${meta.scope} | **Word Count:** ${meta.word_count}`,
+      `- **Self-Score:** ${meta.self_score} | **Model:** ${modelUsed}`,
+      `- **Final Score:** **${report.final.total} / 6** (Row A: ${report.final.A}/1 · Row B: ${report.final.B}/4 · Row C: ${report.final.C}/1)`,
+      `- **3-Pass Calibration:** ${passInfo.label}`,
+      `- **AP Band:** ${report.ap_band}`,
+      ""
+    ];
+
+    if (report.summary_zh) {
+      lines.push("## Executive Summary (中文总评)", report.summary_zh, "");
+    }
+
+    lines.push("## Row-by-Row Reasoning");
+    ["A", "B", "C"].forEach((k) => {
+      const item = report.row_reasoning[k];
+      const max = k === "B" ? 4 : 1;
+      const sc = item && item.score !== undefined ? item.score : report.final[k];
+      lines.push(`### Row ${k}: ${sc}/${max}`);
+      if (item) {
+        if (item.quote) lines.push(`> "${item.quote}"`);
+        if (item.rule) lines.push(`- **Rule:** ${item.rule}`);
+        if (item.explanation_en) lines.push(`- **EN:** ${item.explanation_en}`);
+        if (item.explanation_zh) lines.push(`- **中文:** ${item.explanation_zh}`);
+      }
+      lines.push("");
+    });
+
+    if (report.paragraph_feedback.length) {
+      lines.push("## Paragraph Feedback");
+      report.paragraph_feedback.forEach((pf) => {
+        lines.push(`- **${(pf && pf.paragraph) || "Paragraph"}**: 亮点: ${(pf && pf.strengths) || "—"} | 改进: ${(pf && pf.improvements) || "—"}`);
+      });
+      lines.push("");
+    }
+
+    if (report.mechanics_table.length) {
+      lines.push("## Mechanics & Grammar Corrections", "| Original | Correction | Rule |", "| --- | --- | --- |");
+      report.mechanics_table.forEach((m) => {
+        const cleanCell = (v) => String(v || "").replace(/\|/g, "\\|").replace(/\n/g, " ");
+        lines.push(`| ${cleanCell(m && m.original)} | ${cleanCell(m && m.correction)} | ${cleanCell(m && m.rule)} |`);
+      });
+      lines.push("");
+    }
+
+    if (report.rewrites.length) {
+      lines.push("## Sentence-Level Rewrites");
+      report.rewrites.forEach((rw, idx) => {
+        lines.push(`### ${(rw && rw.label) || `Rewrite #${idx + 1}`}`);
+        lines.push(`- **Before:** ${(rw && rw.original) || ""}`);
+        lines.push(`- **After:** ${(rw && rw.improved) || ""}`);
+        if (rw && rw.why_zh) lines.push(`- **中文解析:** ${rw.why_zh}`);
+        lines.push("");
+      });
+    }
+
+    if (report.top_fixes.length) {
+      lines.push("## Top High-ROI Fixes");
+      report.top_fixes.forEach((fx, idx) => {
+        lines.push(`${idx + 1}. **${(fx && fx.title) || "Fix"}**${fx && fx.impact ? ` (${fx.impact})` : ""}`);
+        if (fx && fx.detail_en) lines.push(`   - EN: ${fx.detail_en}`);
+        if (fx && fx.detail_zh) lines.push(`   - 中文: ${fx.detail_zh}`);
+      });
+      lines.push("");
+    }
+
+    const gap = report.gap_vs_official_sample;
+    if (gap) {
+      lines.push("## Official Sample Anchor Comparison");
+      if (gap.anchors && gap.anchors.length) lines.push(`- **Anchors:** ${gap.anchors.join(", ")}`);
+      if (typeof gap === "string") lines.push(gap);
+      else {
+        if (gap.comparison_en) lines.push(`- **EN:** ${gap.comparison_en}`);
+        if (gap.comparison_zh) lines.push(`- **中文:** ${gap.comparison_zh}`);
+      }
+      lines.push("");
+    }
+
+    const focus = report.next_practice_focus;
+    if (focus) {
+      lines.push("## Next Practice Focus");
+      if (typeof focus === "string") lines.push(focus);
+      else {
+        if (focus.en) lines.push(`- **EN:** ${focus.en}`);
+        if (focus.zh) lines.push(`- **中文:** ${focus.zh}`);
+      }
+      lines.push("");
+    }
+
+    return lines.join("\n").trim() + "\n";
+  }
+
+  function buildPrintableReportHtml(rawData, essayText) {
+    const norm = normalizeReportData(rawData);
+    const { meta, report } = norm;
+    const reportInner = renderInstantReportHtml(rawData)
+      .replace(/<div class="ai-report-actions">[\s\S]*?<\/div>\s*<\/div>/, "");
+    const dateStr = new Date().toLocaleString();
+    const essaySection = essayText
+      ? `<section class="print-essay-block"><h3>Student Essay (${wordCount(essayText)} words)</h3><div class="print-essay-text">${escapeHtml(essayText)}</div></section>`
+      : "";
+
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>AP Lang AI Reader Report — ${escapeHtml(meta.exam_id)} ${escapeHtml(meta.question)} (${escapeHtml(report.final.total)}/6)</title>
+  <style>
+    @page { size: A4; margin: 14mm; }
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif; color: #1c2430; background: #fff; font-size: 12.5px; line-height: 1.55; }
+    .print-header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #1b2a4a; padding-bottom: 10px; margin-bottom: 14px; }
+    .print-header h1 { margin: 0; font-size: 18px; color: #1b2a4a; }
+    .print-sub { font-size: 11.5px; color: #5a6678; margin-top: 3px; }
+    .ai-report-actions { display: none !important; }
+    .ai-hero-grid { display: grid; grid-template-columns: 1.35fr repeat(3, 1fr); gap: 8px; margin-bottom: 10px; }
+    .ai-hero-card { border: 1px solid #d5dce6; border-radius: 7px; padding: 10px 12px; }
+    .ai-hero-total { background: #1b2a4a; color: #fff; border-color: #1b2a4a; }
+    .ai-hero-label { font-size: 10px; font-weight: 700; text-transform: uppercase; color: #5a6678; display: block; }
+    .ai-hero-total .ai-hero-label, .ai-hero-total .ai-hero-sub { color: #d5e2f7; }
+    .ai-hero-score { font-size: 22px; font-weight: 800; color: #1b2a4a; margin: 2px 0; }
+    .ai-hero-total .ai-hero-score { color: #fff; }
+    .ai-hero-sub { font-size: 11px; color: #5a6678; }
+    .ai-meta-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+    .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 700; background: #eef1f5; color: #1b2a4a; }
+    .pill-green { background: #e7f7ef; color: #18794e; }
+    .pill-blue { background: #e7f1fb; color: #004b87; }
+    .pill-amber { background: #fff5e5; color: #b25e09; }
+    .pill-navy { background: #e3e7f2; color: #1b2a4a; }
+    .ai-section-card { border: 1px solid #d5dce6; border-radius: 7px; padding: 11px 13px; margin-bottom: 10px; break-inside: avoid; }
+    .ai-section-card h4 { margin: 0 0 8px; font-size: 13.5px; color: #1b2a4a; }
+    .ai-summary-card { background: #f6f9ff; border-color: #c9dbf2; }
+    .ai-summary-text, .ai-bilingual-en, .ai-bilingual-zh { margin: 4px 0; }
+    .ai-bilingual-zh { background: #f5f8fd; padding: 6px 9px; border-radius: 5px; color: #1b2a4a; }
+    .ai-row-list, .ai-rewrites-list, .ai-fixes-list { display: flex; flex-direction: column; gap: 8px; }
+    .ai-row-card, .ai-rewrite-card, .ai-fix-card, .ai-para-card { border: 1px solid #d5dce6; border-radius: 6px; padding: 9px 11px; break-inside: avoid; }
+    .ai-row-head, .ai-fix-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
+    .ai-quote-box { margin: 4px 0; padding: 6px 10px; border-left: 3px solid #004b87; background: #f2f6fc; font-family: Georgia, serif; font-style: italic; }
+    .ai-rule-line { font-size: 11px; color: #5a6678; }
+    .ai-para-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .ai-mech-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+    .ai-mech-table th, .ai-mech-table td { border: 1px solid #d5dce6; padding: 6px 8px; text-align: left; vertical-align: top; }
+    .ai-mech-table th { background: #f2f5fa; color: #1b2a4a; }
+    .ai-mech-orig { color: #b42318; background: #fff7f7; }
+    .ai-mech-fix { color: #18794e; background: #f4fbf7; }
+    .ai-rewrite-diff { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 5px 0; }
+    .ai-rewrite-before { background: #fdecec; border: 1px solid #f4c6c3; padding: 7px 9px; border-radius: 5px; font-family: Georgia, serif; }
+    .ai-rewrite-after { background: #e7f7ef; border: 1px solid #b3e2c7; padding: 7px 9px; border-radius: 5px; font-family: Georgia, serif; }
+    .ai-rewrite-tag { display: block; font-family: sans-serif; font-size: 10px; font-weight: 700; text-transform: uppercase; margin-bottom: 3px; }
+    .ai-fix-card { border-left: 4px solid #f4b400; background: #fffdf7; }
+    .ai-focus-callout { background: #eef6ff; border: 1.5px solid #9dc0ee; border-radius: 7px; padding: 11px 13px; margin-bottom: 10px; break-inside: avoid; }
+    .ai-focus-callout h4 { margin: 0 0 6px; color: #1b2a4a; }
+    .print-essay-block { margin-top: 14px; border-top: 1.5px solid #d5dce6; padding-top: 10px; page-break-before: auto; }
+    .print-essay-block h3 { margin: 0 0 8px; font-size: 13.5px; color: #1b2a4a; }
+    .print-essay-text { white-space: pre-wrap; font-family: Georgia, serif; font-size: 12px; line-height: 1.6; background: #fafbfd; border: 1px solid #d5dce6; border-radius: 6px; padding: 10px 12px; }
+  </style>
+</head>
+<body>
+  <header class="print-header">
+    <div>
+      <h1>AP English Language — AI AP Reader Diagnostic Report</h1>
+      <div class="print-sub">${escapeHtml(meta.exam_title)} · ${escapeHtml(meta.question)} (${escapeHtml(meta.scope)}) · Generated ${escapeHtml(dateStr)}</div>
+    </div>
+    <div class="print-sub">${escapeHtml((state && state.studentName) || "AP Student")}</div>
+  </header>
+  ${reportInner}
+  ${essaySection}
+</body>
+</html>`;
+  }
+
   window.AP_LANG_AI_GRADER = {
     ISSUE_BASE_URL: AI_GRADE_REPO_ISSUES_URL,
     LABEL: AI_GRADE_LABEL,
     MAX_URL_LENGTH: AI_GRADE_MAX_URL_LEN,
-    buildIssuePayload: buildAiGradeIssuePayload
+    buildIssuePayload: buildAiGradeIssuePayload,
+    normalizeWorkerUrl,
+    buildPromptContext,
+    buildInstantGradePayload,
+    renderInstantReportHtml,
+    buildReportMarkdown,
+    buildPrintableReportHtml
   };
+
+  /* -------- Worker Config Persistence (Public-Device Safe) -------- */
+  function isPublicDeviceChecked() {
+    const el = $("aiWorkerPublicDevice");
+    if (el) return Boolean(el.checked);
+    try {
+      return localStorage.getItem(WORKER_PUBLIC_DEVICE_KEY) === "1";
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function getSavedWorkerUrl() {
+    try {
+      return normalizeWorkerUrl(localStorage.getItem(WORKER_URL_KEY) || "");
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function getSavedWorkerPasscode() {
+    if (inMemoryWorkerPasscode) return inMemoryWorkerPasscode;
+    try {
+      const sess = sessionStorage.getItem(WORKER_PASSCODE_SESSION_KEY);
+      if (sess) return sess;
+    } catch (_) {}
+    if (isPublicDeviceChecked()) return "";
+    try {
+      return localStorage.getItem(WORKER_PASSCODE_KEY) || "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function persistWorkerSettingsFromInputs() {
+    const rawUrl = ($("aiWorkerUrl") && $("aiWorkerUrl").value) || "";
+    const normalized = normalizeWorkerUrl(rawUrl);
+    const passcode = ($("aiWorkerPasscode") && $("aiWorkerPasscode").value) || "";
+    const publicDevice = isPublicDeviceChecked();
+
+    inMemoryWorkerPasscode = passcode;
+    try {
+      if (normalized) localStorage.setItem(WORKER_URL_KEY, normalized);
+      else localStorage.removeItem(WORKER_URL_KEY);
+    } catch (_) {}
+
+    try {
+      localStorage.setItem(WORKER_PUBLIC_DEVICE_KEY, publicDevice ? "1" : "0");
+    } catch (_) {}
+
+    try {
+      if (passcode) sessionStorage.setItem(WORKER_PASSCODE_SESSION_KEY, passcode);
+      else sessionStorage.removeItem(WORKER_PASSCODE_SESSION_KEY);
+    } catch (_) {}
+
+    try {
+      if (publicDevice || !passcode) {
+        localStorage.removeItem(WORKER_PASSCODE_KEY);
+      } else {
+        localStorage.setItem(WORKER_PASSCODE_KEY, passcode);
+      }
+    } catch (_) {}
+
+    updateWorkerSettingsBarUi();
+  }
+
+  function updateWorkerSettingsBarUi() {
+    const box = $("aiWorkerSettingsBox");
+    const formWrap = $("aiWorkerFormWrap");
+    const toggleBtn = $("aiWorkerToggleBtn");
+    const statusText = $("aiWorkerStatusText");
+    const dot = box ? box.querySelector(".ai-status-dot") : null;
+    if (!box || !formWrap || !toggleBtn || !statusText) return;
+
+    const url = normalizeWorkerUrl(($("aiWorkerUrl") && $("aiWorkerUrl").value) || getSavedWorkerUrl());
+    const hasUrl = Boolean(url);
+    let hostLabel = "";
+    if (hasUrl) {
+      try {
+        hostLabel = new URL(url).host;
+      } catch (_) {
+        hostLabel = url;
+      }
+    }
+
+    if (dot) {
+      dot.classList.toggle("dot-connected", hasUrl);
+      dot.classList.toggle("dot-unconfigured", !hasUrl);
+    }
+    statusText.textContent = hasUrl
+      ? `已连接 Worker (${hostLabel}) · 修改设置`
+      : "未配置 Cloudflare Worker · 请填写 Worker URL 与口令";
+
+    box.classList.toggle("expanded", workerSettingsExpanded);
+    formWrap.classList.toggle("hidden", !workerSettingsExpanded);
+    toggleBtn.textContent = workerSettingsExpanded ? "收起设置" : "修改设置";
+  }
+
+  function initWorkerSettingsUi() {
+    const savedUrl = getSavedWorkerUrl();
+    let publicFlag = false;
+    try {
+      publicFlag = localStorage.getItem(WORKER_PUBLIC_DEVICE_KEY) === "1";
+    } catch (_) {}
+
+    if ($("aiWorkerUrl")) $("aiWorkerUrl").value = savedUrl;
+    if ($("aiWorkerPublicDevice")) $("aiWorkerPublicDevice").checked = publicFlag;
+    if ($("aiWorkerPasscode")) $("aiWorkerPasscode").value = getSavedWorkerPasscode();
+
+    // Auto-expand ONLY if Worker URL is not saved yet; collapse to 1-line badge once saved
+    workerSettingsExpanded = !savedUrl;
+    updateWorkerSettingsBarUi();
+  }
+
+  function switchAiModalTab(tabName) {
+    activeAiModalTab = tabName === "github" ? "github" : "instant";
+    const isInstant = activeAiModalTab === "instant";
+    if ($("aiTabBtnInstant")) {
+      $("aiTabBtnInstant").classList.toggle("active", isInstant);
+      $("aiTabBtnInstant").setAttribute("aria-selected", isInstant ? "true" : "false");
+    }
+    if ($("aiTabBtnGithub")) {
+      $("aiTabBtnGithub").classList.toggle("active", !isInstant);
+      $("aiTabBtnGithub").setAttribute("aria-selected", !isInstant ? "true" : "false");
+    }
+    if ($("aiTabInstant")) $("aiTabInstant").classList.toggle("active", isInstant);
+    if ($("aiTabGithub")) $("aiTabGithub").classList.toggle("active", !isInstant);
+  }
+
+  async function testWorkerConnection() {
+    persistWorkerSettingsFromInputs();
+    const resEl = $("aiWorkerTestResult");
+    const btn = $("aiWorkerTestBtn");
+    const url = normalizeWorkerUrl($("aiWorkerUrl").value);
+
+    resEl.className = "ai-grade-banner";
+    if (!url) {
+      resEl.classList.add("ai-banner-error");
+      resEl.textContent = "请先填写有效的 Worker URL（以 https:// 开头，例如 https://ap-lang-grader.xxx.workers.dev）。";
+      return;
+    }
+
+    btn.disabled = true;
+    btn.textContent = "测试中...";
+    resEl.classList.add("hidden");
+
+    try {
+      const resp = await fetch(`${url}/health`, { method: "GET", mode: "cors" });
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
+      }
+      const data = await resp.json();
+      if (!data || !data.ok) {
+        throw new Error("Worker returned unexpected health payload.");
+      }
+      const modelName = data.default_model || "gemini-3.5-flash-lite";
+      const keyNote = data.has_api_key === false ? " ⚠️ 未检测到 GEMINI_API_KEY Secret" : " · API Key 已就绪";
+      const passNote = data.passcode_required ? " · 已开启口令保护" : "";
+      resEl.className = "ai-grade-banner ai-banner-info";
+      resEl.textContent = `✅ 连接成功 · 模型: ${modelName}${keyNote}${passNote}`;
+    } catch (err) {
+      resEl.className = "ai-grade-banner ai-banner-error";
+      resEl.textContent = `❌ 连接失败 (${err && err.message ? err.message : "Network Error"})。请检查 Worker URL 是否正确并已在 Cloudflare 完成 Deploy。`;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "测试连接 / Test Connection";
+    }
+  }
+
+  function bindReportActionButtons() {
+    const printBtn = $("aiReportPrintBtn");
+    const copyMdBtn = $("aiReportCopyMdBtn");
+    const statusEl = $("aiReportActionStatus");
+
+    if (printBtn) {
+      printBtn.onclick = () => {
+        if (!lastInstantGradeData) return;
+        const html = buildPrintableReportHtml(lastInstantGradeData, lastInstantGradeEssay);
+        const win = window.open("", "_blank", "width=920,height=800");
+        if (!win) {
+          if (statusEl) statusEl.textContent = "浏览器拦截了弹窗，请允许弹窗后重试打印 PDF。";
+          return;
+        }
+        win.document.open();
+        win.document.write(html);
+        win.document.close();
+        win.focus();
+        setTimeout(() => {
+          try { win.print(); } catch (_) {}
+        }, 250);
+      };
+    }
+
+    if (copyMdBtn) {
+      copyMdBtn.onclick = async () => {
+        if (!lastInstantGradeData) return;
+        const md = buildReportMarkdown(lastInstantGradeData);
+        const ok = await copyTextToClipboard(md);
+        if (statusEl) {
+          statusEl.textContent = ok ? "✅ Markdown 报告已复制到剪贴板！" : "复制失败，请手动选中复制。";
+          setTimeout(() => { if (statusEl) statusEl.textContent = ""; }, 3000);
+        }
+      };
+    }
+  }
+
+  async function runInstantGrade() {
+    persistWorkerSettingsFromInputs();
+    const errEl = $("aiInstantError");
+    const loadingEl = $("aiInstantLoading");
+    const reportEl = $("aiInstantReport");
+    const gradeBtn = $("aiInstantGradeBtn");
+
+    errEl.classList.add("hidden");
+    errEl.textContent = "";
+
+    const workerUrl = normalizeWorkerUrl($("aiWorkerUrl").value);
+    if (!workerUrl) {
+      workerSettingsExpanded = true;
+      updateWorkerSettingsBarUi();
+      errEl.textContent = "请先在上方填写并保存 Cloudflare Worker URL（例如 https://ap-lang-grader.xxx.workers.dev）。/ Missing Worker URL — please configure your Cloudflare Worker above.";
+      errEl.classList.remove("hidden");
+      return;
+    }
+
+    const ex = getExam();
+    const qid = $("aiGradeQuestion").value || "Q1";
+    const scope = $("aiGradeScope").value || "Full Essay";
+    const selfScore = $("aiGradeSelfScore").value;
+    const essay = (state && state.essays && state.essays[qid]) || "";
+
+    if (essay.trim().length < 20) {
+      errEl.textContent = `当前 ${qid} 作文内容过短或为空（需至少 20 个字符），请先在写作区完成作答后再批改。/ Essay for ${qid} is empty or too short (min 20 characters).`;
+      errEl.classList.remove("hidden");
+      return;
+    }
+
+    const payload = buildInstantGradePayload({
+      exam: ex,
+      examId: (state && state.examId) || ex.id || activeExamId,
+      examTitle: ex.title,
+      question: qid,
+      scope,
+      selfScore,
+      essay
+    });
+
+    const passcode = ($("aiWorkerPasscode") && $("aiWorkerPasscode").value) || getSavedWorkerPasscode();
+    const headers = { "Content-Type": "application/json" };
+    if (passcode) headers["X-Passcode"] = passcode;
+
+    gradeBtn.disabled = true;
+    loadingEl.classList.remove("hidden");
+    reportEl.classList.add("hidden");
+
+    try {
+      const resp = await fetch(`${workerUrl}/grade`, {
+        method: "POST",
+        mode: "cors",
+        headers,
+        body: JSON.stringify(payload)
+      });
+
+      let data = null;
+      try {
+        data = await resp.json();
+      } catch (_) {}
+
+      if (resp.status === 401) {
+        workerSettingsExpanded = true;
+        updateWorkerSettingsBarUi();
+        const msg = (data && (data.error || data.message)) || "";
+        throw new Error(`访问口令错误或缺失 (401 Unauthorized)${msg ? `：${msg}` : ""}。请检查上方 Access Passcode 是否与 Cloudflare Secret ACCESS_PASSCODE 一致。`);
+      }
+      if (!resp.ok || !data || data.ok === false) {
+        const detail = (data && (data.error || data.message)) || `HTTP ${resp.status} ${resp.statusText}`;
+        throw new Error(`批改服务返回错误 (${resp.status})：${detail}`);
+      }
+
+      lastInstantGradeData = data;
+      lastInstantGradeEssay = essay;
+      reportEl.innerHTML = renderInstantReportHtml(data);
+      reportEl.classList.remove("hidden");
+      bindReportActionButtons();
+
+      // Collapse Worker settings bar cleanly after a successful grade
+      workerSettingsExpanded = false;
+      updateWorkerSettingsBarUi();
+    } catch (err) {
+      const msg = err && err.message ? err.message : String(err);
+      const isNetwork = /Failed to fetch|NetworkError|Load failed/i.test(msg);
+      errEl.textContent = isNetwork
+        ? `网络请求失败 (${msg})。请检查 Worker URL 是否正确、网络连接是否正常，或点击「测试连接」排查。/ Network error reaching Cloudflare Worker.`
+        : msg;
+      errEl.classList.remove("hidden");
+    } finally {
+      gradeBtn.disabled = false;
+      loadingEl.classList.add("hidden");
+    }
+  }
 
   async function copyTextToClipboard(text) {
     try {
@@ -1150,6 +1987,10 @@ ${frqBlocks}`;
       ? preferredQuestion
       : (state && state.frqQueue && state.frqQueue[state.frqIndex]) || "Q1";
     $("aiGradeQuestion").value = qid;
+    initWorkerSettingsUi();
+    switchAiModalTab("instant");
+    if ($("aiInstantError")) $("aiInstantError").classList.add("hidden");
+    if ($("aiWorkerTestResult")) $("aiWorkerTestResult").classList.add("hidden");
     syncAiGradeModalFields(true);
     $("ai-grade-modal").classList.remove("hidden");
   }
@@ -1375,6 +2216,17 @@ ${frqBlocks}`;
     $("ai-grade-modal").onclick = (e) => {
       if (e.target === $("ai-grade-modal")) $("ai-grade-modal").classList.add("hidden");
     };
+    $("aiTabBtnInstant").onclick = () => switchAiModalTab("instant");
+    $("aiTabBtnGithub").onclick = () => switchAiModalTab("github");
+    $("aiWorkerToggleBtn").onclick = () => {
+      workerSettingsExpanded = !workerSettingsExpanded;
+      updateWorkerSettingsBarUi();
+    };
+    $("aiWorkerUrl").oninput = persistWorkerSettingsFromInputs;
+    $("aiWorkerPasscode").oninput = persistWorkerSettingsFromInputs;
+    $("aiWorkerPublicDevice").onchange = persistWorkerSettingsFromInputs;
+    $("aiWorkerTestBtn").onclick = testWorkerConnection;
+    $("aiInstantGradeBtn").onclick = runInstantGrade;
     $("aiGradeQuestion").onchange = () => syncAiGradeModalFields(true);
     $("aiGradeScope").onchange = () => syncAiGradeModalFields(false);
     $("aiGradeSelfScore").oninput = () => syncAiGradeModalFields(false);

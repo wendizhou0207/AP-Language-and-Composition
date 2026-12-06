@@ -375,7 +375,7 @@
           <h3>Export to AP Lang Tutor Agent</h3>
           <p class="muted">Save this submission to <code>student/submissions/</code> or copy the grading prompt directly into the AP Lang Tutor chat for strict 3-pass rubric grading &amp; error-log tracking.</p>
           <div class="export-actions">
-            <button id="exportAiGradeBtn" class="btn btn-ai-grade" type="button">✦ AI AP Reader 批改 (GitHub)</button>
+            <button id="exportAiGradeBtn" class="btn btn-ai-grade" type="button">✦ AI 实时批改 / AP Reader</button>
             <button id="downloadMdBtn" class="btn btn-primary" type="button">Download Submission (.md)</button>
             <button id="downloadJsonBtn" class="btn btn-outline" type="button">Download Raw Data (.json)</button>
             <button id="copyTutorPromptBtn" class="btn btn-outline" type="button">Copy Tutor Grading Prompt</button>
@@ -438,17 +438,24 @@
     </div>
   </div>
 
-  <!-- AI AP READER GRADER MODAL (OPTION 3: GITHUB ACTIONS) -->
+  <!-- AI AP READER GRADER MODAL (TAB 1: INSTANT IN-PAGE WORKER | TAB 2: GITHUB ISSUE BACKUP) -->
   <div id="ai-grade-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="aiGradeModalTitle">
     <div class="modal-card ai-grade-card">
       <div class="modal-head">
         <div class="ai-modal-title-wrap">
-          <span class="pill pill-navy">GitHub Actions</span>
-          <h3 id="aiGradeModalTitle">AI AP Reader 批改 (GitHub)</h3>
+          <span class="pill pill-navy">AI AP Reader</span>
+          <h3 id="aiGradeModalTitle">✦ AI 实时批改 / AP Reader</h3>
         </div>
         <button id="aiGradeCloseBtn" class="bb-mini-btn" type="button" aria-label="Close">✕</button>
       </div>
+
+      <nav class="ai-modal-tabs" role="tablist" aria-label="AI Grading Modes">
+        <button id="aiTabBtnInstant" class="ai-tab-btn active" data-ai-tab="instant" role="tab" aria-selected="true" type="button">⚡ 页面内实时批改 (Instant In-Page)</button>
+        <button id="aiTabBtnGithub" class="ai-tab-btn" data-ai-tab="github" role="tab" aria-selected="false" type="button">📝 GitHub Issue 归档批改 (Backup)</button>
+      </nav>
+
       <div class="ai-grade-body">
+        <!-- SHARED SUBMISSION CONTROLS -->
         <div class="ai-meta-strip">
           <div class="ai-meta-item">
             <span class="ai-meta-label">Exam</span>
@@ -483,16 +490,76 @@
           </div>
         </div>
 
-        <p class="ai-grade-note">
-          Clicking <strong>Open GitHub Issue to Grade</strong> opens a prefilled Issue (label <code>ap-grade</code>) on GitHub; click green <strong>Submit new issue</strong> and the AI AP Reader will reply in ~30–60s using your private GitHub Secret <code>GEMINI_API_KEY</code> (never exposed in the browser).
-        </p>
+        <!-- TAB 1: INSTANT IN-PAGE GRADING (CLOUDFLARE WORKER) -->
+        <section id="aiTabInstant" class="ai-tab-panel active" role="tabpanel">
+          <!-- Collapsible Cloudflare Worker Settings -->
+          <div id="aiWorkerSettingsBox" class="ai-worker-box">
+            <div class="ai-worker-bar">
+              <div id="aiWorkerStatusBadge" class="ai-worker-status">
+                <span class="ai-status-dot dot-unconfigured"></span>
+                <span id="aiWorkerStatusText">未配置 Cloudflare Worker · 点击下方填写</span>
+              </div>
+              <button id="aiWorkerToggleBtn" class="btn btn-small btn-ghost" type="button">收起设置</button>
+            </div>
+            <div id="aiWorkerFormWrap" class="ai-worker-form">
+              <div class="ai-form-grid">
+                <div class="ai-field">
+                  <label for="aiWorkerUrl">Cloudflare Worker URL</label>
+                  <input id="aiWorkerUrl" class="ai-input" type="url" placeholder="https://ap-lang-grader.xxx.workers.dev" autocomplete="off" />
+                </div>
+                <div class="ai-field">
+                  <label for="aiWorkerPasscode">Access Passcode / 访问口令</label>
+                  <input id="aiWorkerPasscode" class="ai-input" type="password" placeholder="输入你设置的 ACCESS_PASSCODE" autocomplete="off" />
+                </div>
+              </div>
+              <div class="ai-worker-controls">
+                <label class="ai-checkbox-label">
+                  <input id="aiWorkerPublicDevice" type="checkbox" />
+                  <span>公共电脑不保存口令 (Don't save on this device)</span>
+                </label>
+                <div class="ai-worker-btn-group">
+                  <button id="aiWorkerTestBtn" class="btn btn-small btn-outline" type="button">测试连接 / Test Connection</button>
+                </div>
+              </div>
+              <div id="aiWorkerTestResult" class="ai-grade-banner hidden"></div>
+              <p class="ai-worker-hint muted">
+                首次使用？按照 <a href="cloudflare_worker/SETUP_GUIDE_CN.md" target="_blank" rel="noopener noreferrer">Cloudflare Worker 3分钟部署指南</a> 免费搭建个人后端，你的 <code>GEMINI_API_KEY</code> 全程保密不暴露在浏览器中。
+              </p>
+            </div>
+          </div>
 
-        <div id="aiGradeWarning" class="ai-grade-banner ai-banner-warn hidden"></div>
-        <div id="aiGradeNotice" class="ai-grade-banner ai-banner-info hidden"></div>
-      </div>
-      <div class="modal-foot ai-grade-foot">
-        <button id="aiGradeCopyBtn" class="btn btn-outline" type="button">Copy Issue Body</button>
-        <button id="aiGradeOpenBtn" class="btn btn-primary" type="button">Open GitHub Issue to Grade →</button>
+          <div class="ai-instant-action-row">
+            <button id="aiInstantGradeBtn" class="btn btn-primary ai-grade-cta" type="button">✦ 立即批改 (10–15秒) / Grade Now</button>
+            <span id="aiInstantHint" class="muted small-tip">基于 54 篇官方样例与 College Board 6 分制三轮校准评分</span>
+          </div>
+
+          <div id="aiInstantError" class="ai-grade-banner ai-banner-error hidden"></div>
+
+          <div id="aiInstantLoading" class="ai-loading-box hidden" aria-live="polite">
+            <div class="ai-spinner" aria-hidden="true"></div>
+            <div>
+              <strong>AP Reader 正在结合 54 篇官方样例进行三轮评分...</strong>
+              <p class="muted small-tip" style="margin:4px 0 0;">通常需要 10–15 秒，请勿关闭窗口（Grading via 3-pass official rubric calibration）</p>
+            </div>
+          </div>
+
+          <div id="aiInstantReport" class="ai-report-container hidden"></div>
+        </section>
+
+        <!-- TAB 2: GITHUB ISSUE BACKUP FLOW -->
+        <section id="aiTabGithub" class="ai-tab-panel" role="tabpanel">
+          <p class="ai-grade-note">
+            Clicking <strong>Open GitHub Issue to Grade</strong> opens a prefilled Issue (label <code>ap-grade</code>) on GitHub; click green <strong>Submit new issue</strong> and the AI AP Reader will reply in ~30–60s using your private GitHub Secret <code>GEMINI_API_KEY</code> (never exposed in the browser).
+          </p>
+
+          <div id="aiGradeWarning" class="ai-grade-banner ai-banner-warn hidden"></div>
+          <div id="aiGradeNotice" class="ai-grade-banner ai-banner-info hidden"></div>
+
+          <div class="ai-github-actions">
+            <button id="aiGradeCopyBtn" class="btn btn-outline" type="button">Copy Issue Body</button>
+            <button id="aiGradeOpenBtn" class="btn btn-primary" type="button">Open GitHub Issue to Grade →</button>
+          </div>
+        </section>
       </div>
     </div>
   </div>
