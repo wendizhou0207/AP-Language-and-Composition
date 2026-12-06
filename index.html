@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AP English Language &amp; Composition — Bluebook Exam Simulator (13 Exams)</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- LOBBY SCREEN -->
+  <div id="lobbyScreen" class="screen active">
+    <header class="lobby-header">
+      <div class="brand-lockup">
+        <span class="brand-badge">AP</span>
+        <div>
+          <h1>AP English Language &amp; Composition</h1>
+          <p class="brand-sub">Bluebook-Style Digital Simulator · 13 Official &amp; Mock Exams (2018–2026)</p>
+        </div>
+      </div>
+      <div class="lobby-tag">100% Offline · Auto-Save</div>
+    </header>
+
+    <div class="lobby-layout">
+      <!-- LEFT EXAM SELECTOR SIDEBAR -->
+      <aside class="exam-sidebar">
+        <div class="lobby-card sidebar-card">
+          <h2>Select Exam Paper</h2>
+          <p class="muted small-tip" style="margin:-6px 0 10px;">Choose any full exam or official past FRQ set (2018–2026):</p>
+          <select id="lobbyExamSelect" class="exam-select" aria-label="Select AP Lang Exam Paper"></select>
+          <div id="examMetaCard" class="exam-meta-card"></div>
+        </div>
+
+        <div class="lobby-card sidebar-card">
+          <h3>Saved Progress</h3>
+          <div id="savedExamsList" class="saved-exams-box"></div>
+        </div>
+      </aside>
+
+      <!-- RIGHT MAIN LOBBY -->
+      <main class="lobby-content">
+        <div id="resumeBanner" class="resume-banner hidden">
+          <div>
+            <strong>In-progress session found for this exam</strong>
+            <p id="resumeInfoText" class="muted"></p>
+          </div>
+          <div class="resume-actions">
+            <button id="resumeBtn" class="btn btn-primary" type="button">Resume Exam</button>
+            <button id="discardSessionBtn" class="btn btn-ghost" type="button">Discard &amp; Start Fresh</button>
+          </div>
+        </div>
+
+        <section class="lobby-card overview-card">
+          <h2 id="lobbyExamHeading">Exam Structure &amp; Timing</h2>
+          <div class="overview-grid">
+            <div id="overviewMcqBox" class="overview-box">
+              <span class="pill pill-blue">Section I · 45% of Score</span>
+              <h3>Multiple Choice</h3>
+              <p id="overviewMcqMain"><strong>45 Questions</strong> · <strong>60 Minutes</strong></p>
+              <p id="overviewMcqSub" class="muted">2 Reading sets + 3 Writing/Revision sets across all 8 CED skill categories.</p>
+            </div>
+            <div class="overview-box">
+              <span class="pill pill-navy">Section II · 55% of Score</span>
+              <h3>Free Response (FRQ)</h3>
+              <p id="overviewFrqMain"><strong>3 Essays</strong> · <strong>2 Hours 15 Minutes</strong></p>
+              <p id="overviewFrqSub" class="muted">Includes 15-min recommended reading period. Q1 Synthesis (6 sources), Q2 Rhetorical Analysis, Q3 Argument.</p>
+            </div>
+          </div>
+          <div class="student-row">
+            <label for="studentNameInput">Student Name / Nickname (appears in Bluebook footer &amp; export):</label>
+            <input id="studentNameInput" type="text" placeholder="e.g. Alex" maxlength="40" />
+          </div>
+        </section>
+
+        <section class="lobby-card">
+          <h2>Choose Test Mode</h2>
+          <div class="mode-grid">
+            <div id="modeCardFull" class="mode-card" data-mode="full">
+              <div class="mode-top">
+                <span class="pill pill-blue">Recommended</span>
+                <span class="mode-time">3h 15m + 10m break</span>
+              </div>
+              <h3>Full Timed Exam</h3>
+              <p>Section I (MCQ) → 10-min Break → Section II (135m FRQ). Faithful Bluebook pacing.</p>
+              <button class="btn btn-primary start-mode-btn" data-mode="full" type="button">Start Full Exam</button>
+            </div>
+
+            <div id="modeCardMcq" class="mode-card" data-mode="mcq">
+              <div class="mode-top">
+                <span class="pill pill-soft">Section I</span>
+                <span class="mode-time">60 min</span>
+              </div>
+              <h3>Section I Only (MCQ)</h3>
+              <p>Complete multiple-choice section with instant auto-grading &amp; skill breakdown.</p>
+              <button class="btn btn-outline start-mode-btn" data-mode="mcq" type="button">Start Section I</button>
+            </div>
+
+            <div id="modeCardFrq" class="mode-card" data-mode="frq">
+              <div class="mode-top">
+                <span class="pill pill-soft">Section II</span>
+                <span class="mode-time">135 min</span>
+              </div>
+              <h3>Section II Only (FRQ)</h3>
+              <p>All 3 essays (Q1 Synthesis, Q2 Rhetorical Analysis, Q3 Argument) with split-pane sources.</p>
+              <button class="btn btn-outline start-mode-btn" data-mode="frq" type="button">Start Section II</button>
+            </div>
+
+            <div id="modeCardSingleFrq" class="mode-card" data-mode="single_frq">
+              <div class="mode-top">
+                <span class="pill pill-soft">Focused Drill</span>
+                <span class="mode-time">40–55 min</span>
+              </div>
+              <h3>Single FRQ Practice</h3>
+              <p>Pick one essay to write under realistic timing:</p>
+              <div class="single-frq-controls">
+                <select id="singleFrqSelect" aria-label="Select FRQ Question">
+                  <option value="Q1">Q1: Synthesis (55 min)</option>
+                  <option value="Q2">Q2: Rhetorical Analysis (40 min)</option>
+                  <option value="Q3">Q3: Argument (40 min)</option>
+                </select>
+                <button class="btn btn-outline start-mode-btn" data-mode="single_frq" type="button">Start FRQ</button>
+              </div>
+            </div>
+
+            <div id="modeCardUntimed" class="mode-card" data-mode="untimed">
+              <div class="mode-top">
+                <span class="pill pill-green">No Pressure</span>
+                <span class="mode-time">Count-up clock</span>
+              </div>
+              <h3>Untimed Practice Mode</h3>
+              <p>All available sections with a count-up timer and no auto-submit.</p>
+              <button class="btn btn-outline start-mode-btn" data-mode="untimed" type="button">Start Untimed</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="lobby-card guide-card">
+          <h2>Student Quick Guide — How to Use This Simulator</h2>
+          <div class="guide-grid">
+            <div class="guide-step">
+              <span class="guide-step-num">1</span>
+              <div>
+                <h3>Pick Exam Paper &amp; Mode</h3>
+                <p>Use the <strong>Select Exam Paper</strong> dropdown on the left to pick Mock Exam #1, Official 2020/2018 Full Exams, or any Official Past FRQ Set (2019–2026). Click <strong>Save &amp; Exit</strong> anytime—progress saves separately for each exam in this browser.</p>
+              </div>
+            </div>
+            <div class="guide-step">
+              <span class="guide-step-num">2</span>
+              <div>
+                <h3>Use Bluebook Exam Tools</h3>
+                <p>Switch exam papers anytime from the top-left dropdown; drag the center divider to resize panes; use <strong>A-/A+</strong> for text size; click <strong>Hide</strong> on the clock; toggle <strong>ABC</strong> to cross out choices; use <strong>Mark for Review</strong>, <strong>Navigator (▲)</strong>, <strong>✎ Annotate</strong>, and <strong>☰ Line Focus</strong>. Shortcuts: <kbd>A</kbd>–<kbd>E</kbd>, <kbd>←</kbd>/<kbd>→</kbd>, <kbd>M</kbd>.</p>
+              </div>
+            </div>
+            <div class="guide-step">
+              <span class="guide-step-num">3</span>
+              <div>
+                <h3>Review &amp; Self-Score</h3>
+                <p>After submitting, inspect MCQ accuracy (skipped items are excluded), full A–E rationales, and your <strong>Prompt Analysis</strong> + <strong>6/6 Teaching Models</strong> (plus official 2023–25 sample comparisons). Enter Row A/B/C self-scores to estimate your AP 1–5 band.</p>
+              </div>
+            </div>
+            <div class="guide-step">
+              <span class="guide-step-num">4</span>
+              <div>
+                <h3>Send to Your AP Lang Tutor</h3>
+                <p>Open the <strong>Export for Tutor Agent</strong> tab and click <strong>Copy Tutor Grading Prompt</strong> (or <strong>Download Submission .md</strong>) to get strict 3-pass official rubric grading, sentence-level rewrites, and spaced-review error logging.</p>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- EXAM WORKSPACE SCREEN -->
+  <div id="examScreen" class="screen">
+    <header class="bb-topbar">
+      <div class="bb-top-left">
+        <select id="topbarExamSelect" class="bb-exam-select" title="Switch Exam Paper" aria-label="Switch Exam Paper"></select>
+        <span id="sectionBadge" class="bb-section-title">Section I: Multiple Choice</span>
+        <div class="directions-wrap">
+          <button id="directionsBtn" class="bb-tool-btn" type="button">Directions ▾</button>
+          <div id="directionsPopover" class="popover hidden">
+            <div id="directionsContent"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="bb-top-center">
+        <div class="timer-box">
+          <span id="timerDisplay" class="timer-text">60:00</span>
+          <button id="toggleTimerBtn" class="bb-mini-btn" type="button">Hide</button>
+        </div>
+        <div id="readingPeriodBanner" class="reading-banner hidden">
+          Recommended Reading Period: <span id="readingPeriodClock">15:00</span>
+        </div>
+      </div>
+
+      <div class="bb-top-right">
+        <button id="annotateToggleBtn" class="bb-tool-btn" type="button" title="Highlight &amp; Annotate Passage">✎ Annotate</button>
+        <button id="lineFocusToggleBtn" class="bb-tool-btn" type="button" title="Toggle Reading Line Guide">☰ Line Focus</button>
+        <button id="notesDrawerBtn" class="bb-tool-btn" type="button">Notes <span id="notesCountBadge" class="badge-count">0</span></button>
+        <div class="font-controls">
+          <button id="fontDecBtn" class="bb-mini-btn" type="button" title="Smaller text">A-</button>
+          <button id="fontIncBtn" class="bb-mini-btn" type="button" title="Larger text">A+</button>
+        </div>
+        <button id="helpModalBtn" class="bb-tool-btn" type="button" title="Student Help &amp; Shortcuts">? Help</button>
+        <button id="saveExitBtn" class="bb-tool-btn bb-exit-btn" type="button">Save &amp; Exit</button>
+      </div>
+    </header>
+
+    <div id="annotateBar" class="annotate-bar hidden">
+      <span>Select text in the left passage/source, then click a highlight color:</span>
+      <button class="hl-swatch hl-yellow" data-color="yellow" type="button">Yellow</button>
+      <button class="hl-swatch hl-blue" data-color="blue" type="button">Blue</button>
+      <button class="hl-swatch hl-pink" data-color="pink" type="button">Pink</button>
+      <button id="addNoteBtn" class="btn btn-small btn-outline" type="button">+ Highlight with Note</button>
+      <span class="muted small-tip">(Click any existing highlight to view/edit note or remove)</span>
+    </div>
+
+    <div id="frqTopTabs" class="frq-top-tabs hidden"></div>
+
+    <main id="splitWorkspace" class="split-workspace">
+      <section id="leftPane" class="pane left-pane">
+        <div id="lineFocusGuide" class="line-focus-guide hidden"></div>
+        <div id="leftPaneContent" class="pane-inner"></div>
+      </section>
+
+      <div id="splitDivider" class="split-divider" role="separator" aria-orientation="vertical" title="Drag to resize panes"></div>
+
+      <section id="rightPane" class="pane right-pane">
+        <div id="rightPaneContent" class="pane-inner"></div>
+      </section>
+    </main>
+
+    <footer class="bb-bottombar">
+      <div class="bb-bottom-left">
+        <span id="bottomStudentName" class="student-pill">AP Student</span>
+        <span id="saveStatusText" class="save-status">Auto-save active</span>
+      </div>
+      <div class="bb-bottom-center">
+        <button id="navigatorTriggerBtn" class="nav-pill-btn" type="button">Question 1 of 45 ▲</button>
+      </div>
+      <div class="bb-bottom-right">
+        <button id="prevBtn" class="btn btn-outline" type="button">Back</button>
+        <button id="nextBtn" class="btn btn-primary" type="button">Next</button>
+        <button id="finishSectionBtn" class="btn btn-accent hidden" type="button">Check Your Work</button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- CHECK YOUR WORK SCREEN -->
+  <div id="checkWorkScreen" class="screen">
+    <header class="bb-topbar">
+      <div class="bb-top-left">
+        <span class="bb-section-title">Section I: Check Your Work</span>
+      </div>
+      <div class="bb-top-center">
+        <span id="checkWorkTimerEcho" class="timer-text"></span>
+      </div>
+      <div class="bb-top-right">
+        <button id="backToMcqBtn" class="btn btn-outline" type="button">Return to Questions</button>
+      </div>
+    </header>
+    <main class="checkwork-main">
+      <div class="checkwork-card">
+        <h2>Section I: Multiple Choice — Question Review</h2>
+        <p id="checkWorkSummary" class="muted"></p>
+        <div class="legend-row">
+          <span><i class="dot dot-ans"></i> Answered</span>
+          <span><i class="dot dot-blank"></i> Unanswered</span>
+          <span><i class="dot dot-flag"></i> Marked for Review</span>
+        </div>
+        <div id="checkWorkGrid" class="checkwork-grid"></div>
+        <div class="checkwork-actions">
+          <button id="checkBackBtn" class="btn btn-outline" type="button">← Back to Exam</button>
+          <button id="submitMcqBtn" class="btn btn-primary" type="button">Submit Section I →</button>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- BREAK SCREEN -->
+  <div id="breakScreen" class="screen">
+    <div class="break-card">
+      <span class="pill pill-blue">Intermission</span>
+      <h2>10-Minute Break</h2>
+      <p>Section I (Multiple Choice) is locked and saved. Take a short break before starting Section II (Free Response).</p>
+      <div id="breakTimerDisplay" class="break-clock">10:00</div>
+      <button id="skipBreakBtn" class="btn btn-primary" type="button">Continue to Section II →</button>
+    </div>
+  </div>
+
+  <!-- RESULTS & REVIEW SCREEN -->
+  <div id="resultsScreen" class="screen">
+    <header class="results-header">
+      <div>
+        <h1 id="resultsTitle">Exam Report &amp; Review</h1>
+        <p id="resultsSubtitle" class="muted"></p>
+      </div>
+      <div class="results-header-actions">
+        <button id="printReportBtn" class="btn btn-outline" type="button">Print / Save PDF</button>
+        <button id="backToLobbyBtn" class="btn btn-outline" type="button">Switch Exam Paper</button>
+        <button id="retakeBtn" class="btn btn-ghost" type="button">Reset This Exam</button>
+      </div>
+    </header>
+
+    <nav class="results-tabs">
+      <button class="rtab active" data-tab="tabSummary" type="button">Score Summary &amp; AP Estimator</button>
+      <button class="rtab" data-tab="tabMcqReview" type="button">MCQ Detailed Review</button>
+      <button class="rtab" data-tab="tabFrqReview" type="button">FRQ Review &amp; Models</button>
+      <button class="rtab" data-tab="tabExport" type="button">Export for Tutor Agent</button>
+    </nav>
+
+    <main class="results-main">
+      <!-- TAB 1: SUMMARY -->
+      <section id="tabSummary" class="rtab-panel active">
+        <div class="summary-grid">
+          <div class="card stat-card">
+            <span class="pill pill-blue">Section I · MCQ</span>
+            <div class="big-stat" id="resMcqScore">—</div>
+            <p id="resMcqAccuracy" class="muted"></p>
+            <p id="resMcqSkipped" class="muted"></p>
+            <p id="resMcqTime" class="muted"></p>
+          </div>
+
+          <div class="card stat-card">
+            <span class="pill pill-navy">Estimated AP Score (1–5)</span>
+            <div class="ap-score-row">
+              <div class="big-stat" id="apBandDisplay">—</div>
+              <div>
+                <div id="apCompositeDisplay" class="composite-line">Composite: — / 100</div>
+                <div id="apRangeDisplay" class="muted">Plausible range: —</div>
+              </div>
+            </div>
+            <p id="apDisclaimer" class="disclaimer-box"></p>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>FRQ Self-Assessment (Row A / B / C)</h3>
+          <p class="muted">Compare your essays against the official rubric and Teaching Models in Tab 3, then set your Row A (0–1), Row B (0–4), and Row C (0–1) self-scores to update your estimated AP score:</p>
+          <div id="frqSelfScoreGrid" class="selfscore-grid"></div>
+        </div>
+
+        <div id="skillBreakdownCard" class="card">
+          <h3>CED 8-Skill Category Breakdown (MCQ)</h3>
+          <div id="skillBreakdownContainer" class="skill-bars"></div>
+        </div>
+      </section>
+
+      <!-- TAB 2: MCQ REVIEW -->
+      <section id="tabMcqReview" class="rtab-panel">
+        <div class="card review-controls">
+          <div id="mcqFilterBar" class="filter-pills">
+            <button class="fpill active" data-filter="all" type="button">All</button>
+            <button class="fpill" data-filter="wrong" type="button">Incorrect</button>
+            <button class="fpill" data-filter="skipped" type="button">Skipped</button>
+            <button class="fpill" data-filter="flagged" type="button">Marked for Review</button>
+          </div>
+          <select id="mcqSkillFilter" aria-label="Filter by CED skill">
+            <option value="all">All 8 CED Skills</option>
+          </select>
+        </div>
+        <div id="mcqReviewList" class="mcq-review-list"></div>
+      </section>
+
+      <!-- TAB 3: FRQ REVIEW -->
+      <section id="tabFrqReview" class="rtab-panel">
+        <div id="frqReviewTabs" class="frq-review-tabs"></div>
+        <div id="frqReviewBody" class="frq-review-body"></div>
+      </section>
+
+      <!-- TAB 4: EXPORT -->
+      <section id="tabExport" class="rtab-panel">
+        <div class="card">
+          <h3>Export to AP Lang Tutor Agent</h3>
+          <p class="muted">Save this submission to <code>student/submissions/</code> or copy the grading prompt directly into the AP Lang Tutor chat for strict 3-pass rubric grading &amp; error-log tracking.</p>
+          <div class="export-actions">
+            <button id="downloadMdBtn" class="btn btn-primary" type="button">Download Submission (.md)</button>
+            <button id="downloadJsonBtn" class="btn btn-outline" type="button">Download Raw Data (.json)</button>
+            <button id="copyTutorPromptBtn" class="btn btn-outline" type="button">Copy Tutor Grading Prompt</button>
+            <span id="copyStatusMsg" class="copy-status"></span>
+          </div>
+          <textarea id="exportPreview" class="export-preview" readonly></textarea>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- QUESTION NAVIGATOR MODAL -->
+  <div id="navModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="navModalTitle">Question Navigator</h3>
+        <button id="navModalCloseBtn" class="bb-mini-btn" type="button">✕</button>
+      </div>
+      <div class="legend-row">
+        <span><i class="dot dot-cur"></i> Current</span>
+        <span><i class="dot dot-ans"></i> Answered</span>
+        <span><i class="dot dot-blank"></i> Unanswered</span>
+        <span><i class="dot dot-flag"></i> Flagged</span>
+      </div>
+      <div id="navModalGrid" class="nav-grid"></div>
+      <div class="modal-foot">
+        <button id="navCheckWorkBtn" class="btn btn-primary" type="button">Go to Check Your Work</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- NOTES DRAWER MODAL -->
+  <div id="notesModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>Highlights &amp; Annotations</h3>
+        <button id="notesModalCloseBtn" class="bb-mini-btn" type="button">✕</button>
+      </div>
+      <div id="notesModalList" class="notes-list"></div>
+    </div>
+  </div>
+
+  <!-- HELP & SHORTCUTS MODAL -->
+  <div id="helpModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>Bluebook Tools &amp; Exam Tips</h3>
+        <button id="helpModalCloseBtn" class="bb-mini-btn" type="button">✕</button>
+      </div>
+      <div class="help-modal-body">
+        <ul class="help-list">
+          <li><strong>Switch Exam Paper:</strong> Use the dropdown on the top-left of the Bluebook header anytime (your current exam auto-saves before switching).</li>
+          <li><strong>Resize &amp; Read:</strong> Drag the vertical bar between panes to resize; use <strong>A-/A+</strong> to adjust passage size or <strong>☰ Line Focus</strong> to guide reading.</li>
+          <li><strong>Highlight &amp; Notes:</strong> Click <strong>✎ Annotate</strong>, select text in the left pane, and pick a color (or <strong>+ Highlight with Note</strong>). Click any highlight later to edit or remove it, or view all in <strong>Notes</strong>.</li>
+          <li><strong>Section I (MCQ):</strong> Toggle <strong>ABC</strong> to cross out eliminated options. Use <strong>Mark for Review</strong> and the bottom <strong>Question Navigator (▲)</strong> to jump or review before submitting on <strong>Check Your Work</strong>.</li>
+          <li><strong>Section II (FRQ):</strong> Switch Q1/Q2/Q3 tabs at the top (or <strong>Prompt / Source A–F</strong> in Q1). Your essays &amp; scratchpad auto-save continuously.</li>
+          <li><strong>Keyboard Shortcuts (MCQ):</strong> <kbd>A</kbd>–<kbd>E</kbd> pick choice · <kbd>←</kbd> / <kbd>→</kbd> prev/next · <kbd>M</kbd> mark for review · <kbd>Esc</kbd> close popups.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- HIGHLIGHT POPOVER -->
+  <div id="hlPopover" class="popover hl-popover hidden">
+    <p id="hlPopoverQuote" class="hl-quote"></p>
+    <textarea id="hlPopoverNote" rows="2" placeholder="Add study note..."></textarea>
+    <div class="hl-popover-actions">
+      <button id="hlSaveNoteBtn" class="btn btn-small btn-primary" type="button">Save Note</button>
+      <button id="hlDeleteBtn" class="btn btn-small btn-ghost" type="button">Remove Highlight</button>
+      <button id="hlCloseBtn" class="btn btn-small btn-outline" type="button">Close</button>
+    </div>
+  </div>
+
+  <script src="exam_data.js"></script>
+  <script src="exams/2020_practice_exam_2.js"></script>
+  <script src="exams/2018_practice_exam.js"></script>
+  <script src="exams/2026.js"></script>
+  <script src="exams/2025_set2.js"></script>
+  <script src="exams/2025_set1.js"></script>
+  <script src="exams/2024_set2.js"></script>
+  <script src="exams/2024_set1.js"></script>
+  <script src="exams/2023_set2.js"></script>
+  <script src="exams/2023_set1.js"></script>
+  <script src="exams/2022.js"></script>
+  <script src="exams/2021.js"></script>
+  <script src="exams/2019.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
