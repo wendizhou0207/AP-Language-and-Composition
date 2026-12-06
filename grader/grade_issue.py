@@ -31,7 +31,9 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
 KB_DIR = SCRIPT_DIR / "kb"
 EXAMS_DIR = REPO_ROOT / "exams"
-DEFAULT_MODEL = "gemini-2.5-flash"
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
+FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash"]
+TEMPLATE_PLACEHOLDER = "Paste your AP English Language FRQ essay here verbatim."
 
 
 @dataclass
@@ -110,20 +112,27 @@ def normalize_scope(raw_scope: str) -> str:
 
 
 def parse_issue_body(body: str, issue_title: str = "") -> Submission:
-    """Parse shared AP_LANG_SUBMISSION HTML comment + Student Essay block."""
+    """Parse shared AP_LANG_SUBMISSION HTML comment + Student Essay block.
+
+    If a user opens the GitHub Issue Template and pastes an app-generated
+    submission below it without deleting the template, there will be multiple
+    AP_LANG_SUBMISSION blocks and multiple Student Essay sections. Prefer the
+    last AP_LANG_SUBMISSION block and skip template placeholder text.
+    """
     meta: dict[str, str] = {}
 
-    # 1. Primary contract: HTML comment block
-    comment_match = re.search(
-        r"<!--\s*AP_LANG_SUBMISSION\s*(.*?)\s*-->", body, re.DOTALL | re.IGNORECASE
+    # 1. Primary contract: HTML comment block (prefer the last match if template + pasted submission coexist)
+    comment_matches = list(
+        re.finditer(r"<!--\s*AP_LANG_SUBMISSION\s*(.*?)\s*-->", body, re.DOTALL | re.IGNORECASE)
     )
-    if comment_match:
-        for line in comment_match.group(1).splitlines():
+    if comment_matches:
+        chosen_block = comment_matches[-1].group(1)
+        for line in chosen_block.splitlines():
             if ":" in line:
                 k, v = line.split(":", 1)
                 meta[k.strip().lower()] = v.strip()
 
-    # 2. Secondary fallback: Exam Metadata bullets
+    # 2. Secondary fallback: Exam Metadata bullets (prefer the last match per field)
     bullet_patterns = {
         "exam_id": r"-\s*\*\*Exam:\*\*\s*(.+)",
         "question": r"-\s*\*\*Question:\*\*\s*(.+)",
@@ -132,9 +141,9 @@ def parse_issue_body(body: str, issue_title: str = "") -> Submission:
     }
     for key, pat in bullet_patterns.items():
         if not meta.get(key):
-            m = re.search(pat, body, re.IGNORECASE)
-            if m:
-                meta[key] = m.group(1).strip()
+            matches = list(re.finditer(pat, body, re.IGNORECASE))
+            if matches:
+                meta[key] = matches[-1].group(1).strip()
 
     # 3. Tertiary fallback: Issue title `[AP-GRADE] <exam_id> | <Q1|Q2|Q3> | <scope>`
     if issue_title:
@@ -147,18 +156,32 @@ def parse_issue_body(body: str, issue_title: str = "") -> Submission:
         if len(parts) >= 3 and not meta.get("scope"):
             meta["scope"] = parts[2]
 
-    # 4. Extract student essay
+    # 4. Extract student essay (handle multiple `### Student Essay` sections and skip placeholder)
     essay = ""
-    section_match = re.search(r"###\s*Student Essay\s*\n(.*)", body, re.DOTALL | re.IGNORECASE)
-    if section_match:
-        section_text = section_match.group(1).strip()
-        fence_match = re.search(r"```(?:text|markdown|md)?\s*\n(.*?)\n```", section_text, re.DOTALL)
-        if fence_match:
-            essay = fence_match.group(1).strip()
-        else:
-            # Graceful fallback if user pasted plain text without code fences
-            essay = re.sub(r"^```[^\n]*\n?", "", section_text)
-            essay = re.sub(r"\n?```\s*$", "", essay).strip()
+    section_headers = list(re.finditer(r"###\s*Student Essay\s*\n", body, re.IGNORECASE))
+    if section_headers:
+        candidates: list[str] = []
+        for idx, hdr in enumerate(section_headers):
+            start = hdr.end()
+            end = section_headers[idx + 1].start() if idx + 1 < len(section_headers) else len(body)
+            section_text = body[start:end].strip()
+            fence_match = re.search(
+                r"```(?:text|markdown|md)?\s*\n(.*?)\n```", section_text, re.DOTALL
+            )
+            if fence_match:
+                cand = fence_match.group(1).strip()
+            else:
+                cand = re.sub(r"^```[^\n]*\n?", "", section_text)
+                cand = re.sub(r"\n?```\s*$", "", cand).strip()
+            if cand:
+                candidates.append(cand)
+        non_placeholder = [
+            c for c in candidates if TEMPLATE_PLACEHOLDER.lower() not in c.lower()
+        ]
+        if non_placeholder:
+            essay = non_placeholder[-1]
+        elif candidates:
+            essay = candidates[-1]
     else:
         # Fallback: remove HTML comment and metadata bullets
         stripped = re.sub(r"<!--\s*AP_LANG_SUBMISSION.*?-->", "", body, flags=re.DOTALL | re.IGNORECASE)
@@ -509,12 +532,30 @@ def parse_json_response(raw_text: str) -> dict[str, Any]:
         raise
 
 
+def _discover_available_gemini_models(client: Any) -> list[str]:
+    """Query the Gemini API for available flash/pro models supporting generateContent."""
+    discovered: list[str] = []
+    try:
+        for m in client.models.list():
+            name = getattr(m, "name", "") or ""
+            if name.startswith("models/"):
+                name = name[len("models/") :]
+            actions = getattr(m, "supported_actions", None) or []
+            if "gemini" in name.lower() and (not actions or "generateContent" in actions):
+                discovered.append(name)
+    except Exception as exc:
+        print(f"[WARN] Could not list Gemini models for fallback: {exc}", file=sys.stderr)
+    # Prefer flash models first (fast & free-tier friendly)
+    discovered.sort(key=lambda n: (0 if "flash" in n.lower() else 1, n), reverse=False)
+    return discovered
+
+
 def call_gemini_grader(
     system_instruction: str,
     user_prompt: str,
     model_name: str,
-) -> dict[str, Any]:
-    """Call Gemini via the official `google-genai` SDK with retry on 429/503."""
+) -> tuple[dict[str, Any], str]:
+    """Call Gemini via the official `google-genai` SDK with retry on 429/503 and 404 model fallback."""
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY environment variable is not set.")
@@ -524,46 +565,75 @@ def call_gemini_grader(
 
     client = genai.Client(api_key=api_key)
     backoff_seconds = [15, 35]
+
+    candidates: list[str] = []
+    for m in [model_name, *FALLBACK_MODELS]:
+        if m and m not in candidates:
+            candidates.append(m)
+
     last_err: Exception | None = None
+    tried: set[str] = set()
+    idx = 0
+    discovered_loaded = False
 
-    for attempt in range(len(backoff_seconds) + 1):
-        try:
-            response = client.models.generate_content(
-                model=model_name,
-                contents=user_prompt,
-                config=types.GenerateContentConfig(
-                    system_instruction=system_instruction,
-                    temperature=0.2,
-                    response_mime_type="application/json",
-                ),
-            )
-            raw_text = getattr(response, "text", None) or ""
-            if not raw_text:
-                raise RuntimeError("Gemini returned an empty response.")
-            result = parse_json_response(raw_text)
-            # Enforce max 3 sentence rewrites defensively
-            if isinstance(result.get("sentence_rewrites"), list):
-                result["sentence_rewrites"] = result["sentence_rewrites"][:3]
-            return result
-        except Exception as exc:
-            last_err = exc
-            err_str = str(exc)
-            retryable = any(
-                tok in err_str.upper()
-                for tok in ("429", "RESOURCE_EXHAUSTED", "RATE_LIMIT", "503", "UNAVAILABLE")
-            )
-            if retryable and attempt < len(backoff_seconds):
-                wait_s = backoff_seconds[attempt]
-                print(
-                    f"[WARN] Transient Gemini API error (attempt {attempt + 1}): {exc}. "
-                    f"Retrying in {wait_s}s...",
-                    file=sys.stderr,
+    while idx < len(candidates):
+        current_model = candidates[idx]
+        idx += 1
+        if current_model in tried:
+            continue
+        tried.add(current_model)
+
+        for attempt in range(len(backoff_seconds) + 1):
+            try:
+                response = client.models.generate_content(
+                    model=current_model,
+                    contents=user_prompt,
+                    config=types.GenerateContentConfig(
+                        system_instruction=system_instruction,
+                        temperature=0.2,
+                        response_mime_type="application/json",
+                    ),
                 )
-                time.sleep(wait_s)
-                continue
-            raise
+                raw_text = getattr(response, "text", None) or ""
+                if not raw_text:
+                    raise RuntimeError("Gemini returned an empty response.")
+                result = parse_json_response(raw_text)
+                # Enforce max 3 sentence rewrites defensively
+                if isinstance(result.get("sentence_rewrites"), list):
+                    result["sentence_rewrites"] = result["sentence_rewrites"][:3]
+                return result, current_model
+            except Exception as exc:
+                last_err = exc
+                err_upper = str(exc).upper()
+                is_not_found = "404" in err_upper or "NOT_FOUND" in err_upper
+                if is_not_found:
+                    print(
+                        f"[WARN] Model '{current_model}' unavailable (404). Trying fallback model...",
+                        file=sys.stderr,
+                    )
+                    if not discovered_loaded and idx >= len(candidates):
+                        discovered_loaded = True
+                        for dm in _discover_available_gemini_models(client):
+                            if dm not in tried and dm not in candidates:
+                                candidates.append(dm)
+                    break
 
-    raise RuntimeError(f"Gemini grading failed after retries: {last_err}")
+                retryable = any(
+                    tok in err_upper
+                    for tok in ("429", "RESOURCE_EXHAUSTED", "RATE_LIMIT", "503", "UNAVAILABLE")
+                )
+                if retryable and attempt < len(backoff_seconds):
+                    wait_s = backoff_seconds[attempt]
+                    print(
+                        f"[WARN] Transient Gemini API error on '{current_model}' (attempt {attempt + 1}): {exc}. "
+                        f"Retrying in {wait_s}s...",
+                        file=sys.stderr,
+                    )
+                    time.sleep(wait_s)
+                    continue
+                raise
+
+    raise RuntimeError(f"Gemini grading failed across models {sorted(tried)}: {last_err}")
 
 
 def render_markdown_comment(
@@ -877,6 +947,21 @@ def render_html_report(
 """
 
 
+def github_api_get(url: str, token: str) -> dict[str, Any]:
+    req = urllib.request.Request(
+        url,
+        method="GET",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "ap-lang-frq-grader",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
 def github_api_request(url: str, token: str, payload: dict[str, Any]) -> dict[str, Any]:
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
@@ -907,9 +992,41 @@ def post_github_feedback(repo: str, issue_number: int, token: str, markdown_body
         print(f"[WARN] Could not add 'graded' label (HTTP {exc.code}): {exc.reason}", file=sys.stderr)
 
 
-def load_issue_from_github_event() -> tuple[str, str, str, int]:
+def post_github_error_comment(repo: str, issue_number: int, token: str, err: Exception) -> None:
+    """Post a concise, secret-safe diagnostic comment when grading fails."""
+    err_msg = f"{type(err).__name__}: {err}"
+    # Defensive redaction of any accidental key-like strings
+    err_msg = re.sub(r"AIza[0-9A-Za-z\-_]{20,}", "[REDACTED_KEY]", err_msg)
+    err_msg = re.sub(r"gh[pousr]_[0-9A-Za-z_]{20,}", "[REDACTED_TOKEN]", err_msg)
+    if len(err_msg) > 600:
+        err_msg = err_msg[:600] + "..."
+
+    body = (
+        "### ⚠️ AP Lang AI Reader Grader Error / 自动批改运行失败\n\n"
+        "The grading workflow encountered an error while processing this submission:\n\n"
+        f"```\n{err_msg}\n```\n\n"
+        "- Please check the GitHub Actions run log for full details, or re-run via **Actions → AP Lang FRQ AI Reader Grader → Run workflow**.\n"
+        "- **中文提示：** 自动批改流程出现异常（如模型版本或接口限流），请查看上方错误信息或前往 Actions 重新触发。"
+    )
+    try:
+        comment_url = f"https://api.github.com/repos/{repo}/issues/{issue_number}/comments"
+        github_api_request(comment_url, token, {"body": body})
+    except Exception as post_exc:
+        print(f"[WARN] Failed to post error comment: {post_exc}", file=sys.stderr)
+
+
+def load_issue_from_github_event() -> tuple[str, str, str, int, list[str]]:
     event_path = os.environ.get("GITHUB_EVENT_PATH", "")
     repo = os.environ.get("GITHUB_REPOSITORY", "")
+    gh_token = os.environ.get("GITHUB_TOKEN", "").strip()
+    override_num = os.environ.get("ISSUE_NUMBER", "").strip()
+
+    if override_num and repo and gh_token:
+        num = int(override_num)
+        issue = github_api_get(f"https://api.github.com/repos/{repo}/issues/{num}", gh_token)
+        labels = [str(l.get("name", "")) for l in (issue.get("labels") or [])]
+        return issue.get("body") or "", issue.get("title") or "", repo, num, labels
+
     if not event_path or not Path(event_path).is_file():
         raise RuntimeError("GITHUB_EVENT_PATH not found. Use --sample-body for local runs.")
     event = json.loads(Path(event_path).read_text(encoding="utf-8"))
@@ -917,9 +1034,21 @@ def load_issue_from_github_event() -> tuple[str, str, str, int]:
     body = issue.get("body") or ""
     title = issue.get("title") or ""
     number = int(issue.get("number") or 0)
+    labels = [str(l.get("name", "")) for l in (issue.get("labels") or [])]
     if not repo:
         repo = (event.get("repository") or {}).get("full_name", "")
-    return body, title, repo, number
+
+    # Fetch live labels to prevent duplicate grading when `opened` + `labeled` fire simultaneously
+    if repo and number and gh_token:
+        try:
+            live_issue = github_api_get(
+                f"https://api.github.com/repos/{repo}/issues/{number}", gh_token
+            )
+            labels = [str(l.get("name", "")) for l in (live_issue.get("labels") or [])]
+        except Exception as exc:
+            print(f"[WARN] Could not refresh live issue labels: {exc}", file=sys.stderr)
+
+    return body, title, repo, number, labels
 
 
 def main() -> int:
@@ -932,80 +1061,93 @@ def main() -> int:
     args = parser.parse_args()
 
     model_name = os.environ.get("GEMINI_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
+    gh_token = os.environ.get("GITHUB_TOKEN", "").strip()
+    is_dispatch = os.environ.get("GITHUB_EVENT_NAME", "") == "workflow_dispatch"
 
     if args.sample_body:
         body = Path(args.sample_body).read_text(encoding="utf-8")
         title = args.issue_title
-        repo, issue_number = "", 0
+        repo, issue_number, live_labels = "", 0, []
     else:
-        body, title, repo, issue_number = load_issue_from_github_event()
+        body, title, repo, issue_number, live_labels = load_issue_from_github_event()
 
-    sub = parse_issue_body(body, issue_title=title)
-    if not sub.essay:
-        raise ValueError("No student essay text found in the Issue body.")
-
-    exam_data = load_exam_js(sub.exam_id)
-    prompt_ctx = extract_prompt_context(exam_data, sub.question)
-    rubric_text = load_rubric_excerpt(sub.question)
-    playbook_text = load_calibration_playbook()
-    anchors, anchor_mode = select_official_anchors(sub.exam_id, sub.question)
-    system_instruction, user_prompt = build_grading_prompts(
-        sub, prompt_ctx, rubric_text, playbook_text, anchors, anchor_mode
-    )
-
-    if args.dry_run:
-        summary = {
-            "status": "dry_run_ok",
-            "model": model_name,
-            "parsed_submission": {
-                "exam_id": sub.exam_id,
-                "exam_title": prompt_ctx["exam_title"],
-                "question": sub.question,
-                "type": prompt_ctx["type"],
-                "scope": sub.scope,
-                "self_score": sub.self_score,
-                "word_count": sub.word_count,
-                "paragraph_count": sub.paragraph_count,
-                "essay_preview": sub.essay[:120] + ("..." if len(sub.essay) > 120 else ""),
-            },
-            "exam_prompt_loaded": {
-                "prompt_chars": len(prompt_ctx["prompt_text"]),
-                "source_count": prompt_ctx["source_count"],
-                "passage_paragraph_count": prompt_ctx["passage_paragraph_count"],
-            },
-            "kb_loaded": {
-                "rubric_chars": len(rubric_text),
-                "playbook_chars": len(playbook_text),
-                "anchor_mode": anchor_mode,
-                "anchor_ids": [f"{a['id']} [{a['score_str']}]" for a in anchors],
-            },
-            "prompt_assembly": {
-                "system_instruction_chars": len(system_instruction),
-                "user_prompt_chars": len(user_prompt),
-                "total_chars": len(system_instruction) + len(user_prompt),
-            },
-        }
-        print(json.dumps(summary, indent=2, ensure_ascii=False))
+    # Guard against duplicate grading when `opened` and `labeled` fire back-to-back
+    if not args.dry_run and not is_dispatch and "graded" in live_labels:
+        print(f"Issue {repo}#{issue_number} already has 'graded' label; skipping duplicate run.")
         return 0
 
-    result = call_gemini_grader(system_instruction, user_prompt, model_name=model_name)
-    md_comment = render_markdown_comment(sub, prompt_ctx, result, model_name=model_name)
-    html_report = render_html_report(sub, prompt_ctx, result, model_name=model_name)
+    try:
+        sub = parse_issue_body(body, issue_title=title)
+        if not sub.essay:
+            raise ValueError("No student essay text found in the Issue body.")
 
-    Path(args.html_out).write_text(html_report, encoding="utf-8")
-    print(f"Wrote printable HTML report to {args.html_out}")
+        exam_data = load_exam_js(sub.exam_id)
+        prompt_ctx = extract_prompt_context(exam_data, sub.question)
+        rubric_text = load_rubric_excerpt(sub.question)
+        playbook_text = load_calibration_playbook()
+        anchors, anchor_mode = select_official_anchors(sub.exam_id, sub.question)
+        system_instruction, user_prompt = build_grading_prompts(
+            sub, prompt_ctx, rubric_text, playbook_text, anchors, anchor_mode
+        )
 
-    if args.md_out:
-        Path(args.md_out).write_text(md_comment, encoding="utf-8")
+        if args.dry_run:
+            summary = {
+                "status": "dry_run_ok",
+                "model": model_name,
+                "parsed_submission": {
+                    "exam_id": sub.exam_id,
+                    "exam_title": prompt_ctx["exam_title"],
+                    "question": sub.question,
+                    "type": prompt_ctx["type"],
+                    "scope": sub.scope,
+                    "self_score": sub.self_score,
+                    "word_count": sub.word_count,
+                    "paragraph_count": sub.paragraph_count,
+                    "essay_preview": sub.essay[:120] + ("..." if len(sub.essay) > 120 else ""),
+                },
+                "exam_prompt_loaded": {
+                    "prompt_chars": len(prompt_ctx["prompt_text"]),
+                    "source_count": prompt_ctx["source_count"],
+                    "passage_paragraph_count": prompt_ctx["passage_paragraph_count"],
+                },
+                "kb_loaded": {
+                    "rubric_chars": len(rubric_text),
+                    "playbook_chars": len(playbook_text),
+                    "anchor_mode": anchor_mode,
+                    "anchor_ids": [f"{a['id']} [{a['score_str']}]" for a in anchors],
+                },
+                "prompt_assembly": {
+                    "system_instruction_chars": len(system_instruction),
+                    "user_prompt_chars": len(user_prompt),
+                    "total_chars": len(system_instruction) + len(user_prompt),
+                },
+            }
+            print(json.dumps(summary, indent=2, ensure_ascii=False))
+            return 0
 
-    gh_token = os.environ.get("GITHUB_TOKEN", "").strip()
-    if repo and issue_number and gh_token:
-        post_github_feedback(repo, issue_number, gh_token, md_comment)
-        print(f"Posted AP Reader grading comment to {repo}#{issue_number} and added label 'graded'.")
-    else:
-        print(md_comment)
+        result, used_model = call_gemini_grader(
+            system_instruction, user_prompt, model_name=model_name
+        )
+        md_comment = render_markdown_comment(sub, prompt_ctx, result, model_name=used_model)
+        html_report = render_html_report(sub, prompt_ctx, result, model_name=used_model)
 
-    return 0
+        Path(args.html_out).write_text(html_report, encoding="utf-8")
+        print(f"Wrote printable HTML report to {args.html_out} (model: {used_model})")
+
+        if args.md_out:
+            Path(args.md_out).write_text(md_comment, encoding="utf-8")
+
+        if repo and issue_number and gh_token:
+            post_github_feedback(repo, issue_number, gh_token, md_comment)
+            print(f"Posted AP Reader grading comment to {repo}#{issue_number} and added label 'graded'.")
+        else:
+            print(md_comment)
+
+        return 0
+    except Exception as exc:
+        if not args.dry_run and repo and issue_number and gh_token:
+            post_github_error_comment(repo, issue_number, gh_token, exc)
+        raise
 
 
 if __name__ == "__main__":

@@ -3,10 +3,20 @@ name: AP Lang FRQ AI Reader Grader
 on:
   issues:
     types: [opened, labeled]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: "GitHub Issue number to grade (e.g. 2)"
+        required: true
+        type: string
 
 permissions:
   contents: read
   issues: write
+
+concurrency:
+  group: ap-frq-grader-issue-${{ github.event.issue.number || inputs.issue_number }}
+  cancel-in-progress: false
 
 jobs:
   grade-frq:
@@ -14,17 +24,20 @@ jobs:
     runs-on: ubuntu-latest
     # Security guard: only repository owner or collaborators may invoke the AI grader,
     # preventing public users from consuming the owner's Gemini API quota.
-    # Also prevents re-running once the `graded` label is applied.
+    # Also prevents re-running once the `graded` label is applied (unless manually dispatched).
     if: >-
-      !contains(github.event.issue.labels.*.name, 'graded') &&
+      github.event_name == 'workflow_dispatch' ||
       (
-        (github.event.action == 'opened' && (contains(github.event.issue.labels.*.name, 'ap-grade') || startsWith(github.event.issue.title, '[AP-GRADE]'))) ||
-        (github.event.action == 'labeled' && github.event.label.name == 'ap-grade')
-      ) &&
-      (
-        github.event.issue.user.login == github.repository_owner ||
-        github.event.issue.author_association == 'OWNER' ||
-        github.event.issue.author_association == 'COLLABORATOR'
+        !contains(github.event.issue.labels.*.name, 'graded') &&
+        (
+          (github.event.action == 'opened' && (contains(github.event.issue.labels.*.name, 'ap-grade') || startsWith(github.event.issue.title, '[AP-GRADE]'))) ||
+          (github.event.action == 'labeled' && github.event.label.name == 'ap-grade')
+        ) &&
+        (
+          github.event.issue.user.login == github.repository_owner ||
+          github.event.issue.author_association == 'OWNER' ||
+          github.event.issue.author_association == 'COLLABORATOR'
+        )
       )
 
     steps:
@@ -34,7 +47,7 @@ jobs:
           HAS_KEY: ${{ secrets.GEMINI_API_KEY != '' }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue_number }}
         run: |
           if [ "$HAS_KEY" != "true" ]; then
             echo "has_key=false" >> "$GITHUB_OUTPUT"
@@ -88,14 +101,15 @@ jobs:
         if: steps.check_secret.outputs.has_key == 'true'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ inputs.issue_number || '' }}
         run: python3 grader/grade_issue.py --html-out grading_report.html
 
       - name: Upload Printable HTML Grading Report
         if: steps.check_secret.outputs.has_key == 'true' && hashFiles('grading_report.html') != ''
         uses: actions/upload-artifact@v4
         with:
-          name: ap-lang-grading-report-issue-${{ github.event.issue.number }}
+          name: ap-lang-grading-report-issue-${{ github.event.issue.number || inputs.issue_number }}
           path: grading_report.html
           retention-days: 30
