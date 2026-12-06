@@ -1,0 +1,101 @@
+name: AP Lang FRQ AI Reader Grader
+
+on:
+  issues:
+    types: [opened, labeled]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  grade-frq:
+    name: Grade AP Lang FRQ Essay
+    runs-on: ubuntu-latest
+    # Security guard: only repository owner or collaborators may invoke the AI grader,
+    # preventing public users from consuming the owner's Gemini API quota.
+    # Also prevents re-running once the `graded` label is applied.
+    if: >-
+      !contains(github.event.issue.labels.*.name, 'graded') &&
+      (
+        (github.event.action == 'opened' && (contains(github.event.issue.labels.*.name, 'ap-grade') || startsWith(github.event.issue.title, '[AP-GRADE]'))) ||
+        (github.event.action == 'labeled' && github.event.label.name == 'ap-grade')
+      ) &&
+      (
+        github.event.issue.user.login == github.repository_owner ||
+        github.event.issue.author_association == 'OWNER' ||
+        github.event.issue.author_association == 'COLLABORATOR'
+      )
+
+    steps:
+      - name: Check GEMINI_API_KEY secret
+        id: check_secret
+        env:
+          HAS_KEY: ${{ secrets.GEMINI_API_KEY != '' }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "has_key=false" >> "$GITHUB_OUTPUT"
+            python3 - <<'PY'
+          import json, os, urllib.request
+          repo = os.environ["REPO"]
+          num = os.environ["ISSUE_NUMBER"]
+          token = os.environ["GH_TOKEN"]
+          body = (
+              "### ⚙️ AI AP Reader Grader Setup Required / 尚未配置 Gemini API Key\n\n"
+              "The GitHub Actions grader ran, but the repository secret `GEMINI_API_KEY` is not set yet.\n\n"
+              "**1-Minute Setup (Free Tier):**\n"
+              "1. Get a free API key at [Google AI Studio](https://aistudio.google.com/apikey).\n"
+              "2. In this GitHub repository, open **Settings → Secrets and variables → Actions → New repository secret**.\n"
+              "3. Name: `GEMINI_API_KEY` · Value: paste your key and save.\n"
+              "4. Remove and re-add the `ap-grade` label on this Issue (or submit a new Issue) to trigger grading!\n\n"
+              "**中文提示：** 请在仓库 `Settings → Secrets and variables → Actions` 中新增名为 `GEMINI_API_KEY` 的 Secret（可在 Google AI Studio 免费申请），保存后重新添加 `ap-grade` 标签即可自动批改。"
+          )
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{repo}/issues/{num}/comments",
+              data=json.dumps({"body": body}).encode("utf-8"),
+              method="POST",
+              headers={
+                  "Authorization": f"Bearer {token}",
+                  "Accept": "application/vnd.github+json",
+                  "Content-Type": "application/json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+              },
+          )
+          urllib.request.urlopen(req, timeout=30).read()
+          PY
+          else
+            echo "has_key=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout repository
+        if: steps.check_secret.outputs.has_key == 'true'
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        if: steps.check_secret.outputs.has_key == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install grader dependencies
+        if: steps.check_secret.outputs.has_key == 'true'
+        run: pip install --no-cache-dir -r grader/requirements.txt
+
+      - name: Run AP Lang AI Reader Grader
+        if: steps.check_secret.outputs.has_key == 'true'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 grader/grade_issue.py --html-out grading_report.html
+
+      - name: Upload Printable HTML Grading Report
+        if: steps.check_secret.outputs.has_key == 'true' && hashFiles('grading_report.html') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ap-lang-grading-report-issue-${{ github.event.issue.number }}
+          path: grading_report.html
+          retention-days: 30

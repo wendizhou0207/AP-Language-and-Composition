@@ -38,6 +38,8 @@ html, body { margin: 0; padding: 0; font-family: var(--sans); color: var(--text)
 .btn-ghost { background: transparent; color: var(--muted); border-color: var(--border); }
 .btn-ghost:hover { background: #eef2f7; color: var(--text); }
 .btn-accent { background: var(--accent); color: #111; }
+.btn-ai-grade { background: var(--navy); color: #fff; border-color: var(--navy); }
+.btn-ai-grade:hover { background: var(--blue); border-color: var(--blue); }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: 0.02em; }
@@ -196,7 +198,8 @@ mark.hl-mark[data-has-note="true"] { border-bottom: 2px solid #004b87; }
 .prompt-task { background: var(--blue-light); border-left: 4px solid var(--blue); padding: 12px 14px; border-radius: 0 6px 6px 0; font-weight: 600; margin-top: 12px; }
 
 .frq-editor-wrap { display: flex; flex-direction: column; height: calc(100vh - 180px); min-height: 420px; gap: 10px; }
-.editor-meta { display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: var(--muted); }
+.editor-meta { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; color: var(--muted); }
+.editor-meta-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .essay-textarea { flex: 1; width: 100%; padding: 14px 16px; border: 1.5px solid var(--border); border-radius: 8px; font-family: var(--serif); font-size: 15.5px; line-height: 1.7; resize: none; }
 .essay-textarea:focus { outline: none; border-color: var(--blue); }
 .scratchpad-box { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; background: #fafbfd; }
@@ -274,7 +277,9 @@ mark.hl-mark[data-has-note="true"] { border-bottom: 2px solid #004b87; }
 .exp-list li.is-chosen-wrong { background: var(--red-bg); border-left: 3px solid var(--red); }
 .zh-note { margin-top: 10px; font-size: 13px; background: #f2f6fc; padding: 8px 12px; border-radius: 6px; color: var(--navy); }
 
-.frq-review-tabs { display: flex; gap: 8px; }
+.frq-review-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+.frq-review-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+.frq-review-head h3 { margin: 0; }
 .essay-box { background: #fafbfd; border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; white-space: pre-wrap; font-family: var(--serif); line-height: 1.65; }
 .model-details { margin-top: 12px; border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; background: #fff; }
 .model-details summary { cursor: pointer; font-weight: 700; color: var(--navy); }
@@ -297,6 +302,32 @@ mark.hl-mark[data-has-note="true"] { border-bottom: 2px solid #004b87; }
 .hl-quote { font-size: 12px; font-style: italic; margin: 0 0 8px; color: var(--muted); }
 .hl-popover textarea { width: 100%; padding: 6px; border: 1px solid var(--border); border-radius: 5px; font-size: 12.5px; margin-bottom: 8px; }
 .hl-popover-actions { display: flex; gap: 6px; justify-content: flex-end; }
+
+/* AI AP Reader Grader Modal */
+.ai-grade-card { width: 580px; }
+.ai-modal-title-wrap { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ai-grade-body { padding: 16px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+.ai-meta-strip { display: grid; grid-template-columns: 1.4fr 1fr auto; gap: 12px; align-items: end; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+.ai-meta-item { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ai-meta-wc { text-align: right; white-space: nowrap; }
+.ai-meta-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.ai-code-badge { display: inline-block; align-self: flex-start; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; color: var(--blue); background: var(--blue-light); padding: 2px 7px; border-radius: 4px; }
+.ai-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.ai-field { display: flex; flex-direction: column; gap: 5px; }
+.ai-field label { font-size: 12.5px; font-weight: 600; color: var(--navy); }
+.ai-input { width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 13.5px; color: var(--text); background: #fff; }
+.ai-input:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 2px var(--blue-light); }
+.ai-grade-note { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--muted); background: #f2f6fc; border-left: 3px solid var(--blue); padding: 10px 12px; border-radius: 0 6px 6px 0; }
+.ai-grade-note code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--navy); background: #e5edf8; padding: 1px 5px; border-radius: 4px; }
+.ai-grade-banner { font-size: 12.5px; line-height: 1.5; padding: 9px 12px; border-radius: 6px; border: 1px solid transparent; }
+.ai-banner-warn { background: var(--amber-bg); color: var(--amber); border-color: #f3d299; }
+.ai-banner-info { background: var(--green-bg); color: var(--green); border-color: #a9dec0; }
+.ai-grade-foot { gap: 10px; flex-wrap: wrap; }
+
+@media (max-width: 640px) {
+  .ai-meta-strip, .ai-form-grid { grid-template-columns: 1fr; }
+  .ai-meta-wc { text-align: left; }
+}
 
 @media (max-width: 960px) {
   .lobby-layout { grid-template-columns: 1fr; }

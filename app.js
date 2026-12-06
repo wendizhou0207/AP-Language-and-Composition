@@ -28,6 +28,10 @@
   const NAME_KEY = "ap_lang_student_name";
   const stateKeyFor = (eid) => `ap_lang_exam_state_${eid}_v1`;
 
+  const AI_GRADE_REPO_ISSUES_URL = "https://github.com/wendizhou0207/AP-Language-and-Composition/issues/new";
+  const AI_GRADE_LABEL = "ap-grade";
+  const AI_GRADE_MAX_URL_LEN = 6500;
+
   const $ = (id) => document.getElementById(id);
 
   let activeExamId = localStorage.getItem(ACTIVE_EXAM_KEY);
@@ -594,7 +598,10 @@
       <div class="frq-editor-wrap">
         <div class="editor-meta">
           <strong>${escapeHtml(frq.title)} — Response</strong>
-          <span>Word count: <strong id="liveWordCount">${wordCount(curText)}</strong></span>
+          <div class="editor-meta-right">
+            <span>Word count: <strong id="liveWordCount">${wordCount(curText)}</strong></span>
+            <button id="frqWorkspaceAiGradeBtn" class="btn btn-small btn-ai-grade" type="button">✦ AI AP Reader 批改 (GitHub)</button>
+          </div>
         </div>
         <textarea id="essayEditor" class="essay-textarea" placeholder="Write your ${escapeHtml(frq.type)} essay here...">${escapeHtml(curText)}</textarea>
         <details class="scratchpad-box">
@@ -603,6 +610,8 @@
         </details>
       </div>
     `;
+
+    $("frqWorkspaceAiGradeBtn").onclick = () => openAiGradeModal(fid);
 
     $("essayEditor").oninput = (e) => {
       state.essays[fid] = e.target.value;
@@ -925,7 +934,10 @@
     const s = state.selfScores[activeFid];
     $("frqReviewBody").innerHTML = `
       <div class="card">
-        <h3>${escapeHtml(frq.title)} — Your Response (${wordCount(essay)} words · Self-score: A${s.A} B${s.B} C${s.C} = ${s.A + s.B + s.C}/6)</h3>
+        <div class="frq-review-head">
+          <h3>${escapeHtml(frq.title)} — Your Response (${wordCount(essay)} words · Self-score: A${s.A} B${s.B} C${s.C} = ${s.A + s.B + s.C}/6)</h3>
+          <button id="frqReviewAiGradeBtn" class="btn btn-small btn-ai-grade" type="button">✦ AI AP Reader 批改 (GitHub)</button>
+        </div>
         <div class="essay-box">${essay ? escapeHtml(essay) : "<em class='muted'>(No essay written in this session.)</em>"}</div>
         <details class="model-details" open>
           <summary>Prompt Analysis, Scoring Traps &amp; Official Sample Notes (具体分析 + 中文要点)</summary>
@@ -936,6 +948,7 @@
           <div class="md-block">${escapeHtml(frq.modelEssay)}</div>
         </details>
       </div>`;
+    $("frqReviewAiGradeBtn").onclick = () => openAiGradeModal(activeFid);
   }
 
   /* -------- Export for AP Lang Tutor Agent -------- */
@@ -992,6 +1005,153 @@ ${frqBlocks}`;
     a.click();
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  /* -------- AI AP Reader Grader (Option 3: GitHub Actions Issue) -------- */
+  function buildAiGradeIssuePayload({ examId, examTitle, question, scope, selfScore, essay }) {
+    const cleanExamId = String(examId || activeExamId || "mock_exam_01").trim();
+    const cleanExamTitle = String(examTitle || cleanExamId).trim();
+    const cleanQuestion = ["Q1", "Q2", "Q3"].includes(question) ? question : "Q1";
+    const cleanScope = scope === "Intro + BP1" ? "Intro + BP1" : "Full Essay";
+    const cleanSelfScore = String(selfScore || "").trim() || "N/A";
+    const verbatimEssay = String(essay ?? "");
+
+    const title = `[AP-GRADE] ${cleanExamId} | ${cleanQuestion} | ${cleanScope}`;
+    const body = [
+      "<!-- AP_LANG_SUBMISSION",
+      `exam_id: ${cleanExamId}`,
+      `question: ${cleanQuestion}`,
+      `scope: ${cleanScope}`,
+      `self_score: ${cleanSelfScore}`,
+      "-->",
+      "",
+      "### Exam Metadata",
+      `- **Exam:** ${cleanExamTitle}`,
+      `- **Question:** ${cleanQuestion}`,
+      `- **Scope:** ${cleanScope}`,
+      `- **Self-Score:** ${cleanSelfScore}`,
+      "",
+      "### Student Essay",
+      "```text",
+      verbatimEssay,
+      "```"
+    ].join("\n");
+
+    const fullParams = new URLSearchParams({
+      labels: AI_GRADE_LABEL,
+      title,
+      body
+    });
+    const fullUrl = `${AI_GRADE_REPO_ISSUES_URL}?${fullParams.toString()}`;
+
+    const shortParams = new URLSearchParams({
+      labels: AI_GRADE_LABEL,
+      title
+    });
+    const fallbackUrl = `${AI_GRADE_REPO_ISSUES_URL}?${shortParams.toString()}`;
+
+    return {
+      examId: cleanExamId,
+      examTitle: cleanExamTitle,
+      question: cleanQuestion,
+      scope: cleanScope,
+      selfScore: cleanSelfScore,
+      title,
+      body,
+      fullUrl,
+      fallbackUrl,
+      exceedsUrlLimit: fullUrl.length > AI_GRADE_MAX_URL_LEN
+    };
+  }
+
+  window.AP_LANG_AI_GRADER = {
+    ISSUE_BASE_URL: AI_GRADE_REPO_ISSUES_URL,
+    LABEL: AI_GRADE_LABEL,
+    MAX_URL_LENGTH: AI_GRADE_MAX_URL_LEN,
+    buildIssuePayload: buildAiGradeIssuePayload
+  };
+
+  async function copyTextToClipboard(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (_) {}
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      return Boolean(ok);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function getCurrentAiGradePayload() {
+    const ex = getExam();
+    const examId = (state && state.examId) || ex.id || activeExamId;
+    const question = $("aiGradeQuestion").value || "Q1";
+    const scope = $("aiGradeScope").value || "Full Essay";
+    const selfScore = $("aiGradeSelfScore").value;
+    const essay = (state && state.essays && state.essays[question]) || "";
+    return buildAiGradeIssuePayload({
+      examId,
+      examTitle: ex.title,
+      question,
+      scope,
+      selfScore,
+      essay
+    });
+  }
+
+  function syncAiGradeModalFields(prefillSelfScore) {
+    const ex = getExam();
+    const examId = (state && state.examId) || ex.id || activeExamId;
+    const qid = $("aiGradeQuestion").value || "Q1";
+    const essay = (state && state.essays && state.essays[qid]) || "";
+    const wc = wordCount(essay);
+
+    $("aiGradeExamDisplay").textContent = ex.title;
+    $("aiGradeExamIdBadge").textContent = examId;
+    $("aiGradeWordCount").textContent = `${wc} ${wc === 1 ? "word" : "words"}`;
+
+    if (prefillSelfScore) {
+      const s = state && state.selfScores && state.selfScores[qid];
+      const hasSelfScore = s && (Number(s.A) + Number(s.B) + Number(s.C) > 0);
+      $("aiGradeSelfScore").value = hasSelfScore ? `A${s.A} B${s.B} C${s.C}` : "";
+    }
+
+    const payload = getCurrentAiGradePayload();
+    const warnEl = $("aiGradeWarning");
+    const noticeEl = $("aiGradeNotice");
+    noticeEl.classList.add("hidden");
+    noticeEl.textContent = "";
+
+    if (wc === 0) {
+      warnEl.textContent = `No essay text detected for ${qid} yet. Write your response before submitting to the AI AP Reader.`;
+      warnEl.classList.remove("hidden");
+    } else if (payload.exceedsUrlLimit) {
+      warnEl.textContent = `Long essay detected (URL ${payload.fullUrl.length} chars > ${AI_GRADE_MAX_URL_LEN}). Clicking "Open GitHub Issue to Grade" will auto-copy the Issue body to your clipboard so you can paste it into GitHub.`;
+      warnEl.classList.remove("hidden");
+    } else {
+      warnEl.classList.add("hidden");
+      warnEl.textContent = "";
+    }
+  }
+
+  function openAiGradeModal(preferredQuestion) {
+    const qid = ["Q1", "Q2", "Q3"].includes(preferredQuestion)
+      ? preferredQuestion
+      : (state && state.frqQueue && state.frqQueue[state.frqIndex]) || "Q1";
+    $("aiGradeQuestion").value = qid;
+    syncAiGradeModalFields(true);
+    $("ai-grade-modal").classList.remove("hidden");
   }
 
   /* -------- Navigator & Notes Modals -------- */
@@ -1206,6 +1366,52 @@ ${frqBlocks}`;
         $(t.dataset.tab).classList.add("active");
       };
     });
+    $("exportAiGradeBtn").onclick = () => {
+      const queue = (state && state.frqQueue) || ["Q1", "Q2", "Q3"];
+      const firstWritten = queue.find((id) => wordCount(state && state.essays && state.essays[id]) > 0) || queue[0] || "Q1";
+      openAiGradeModal(firstWritten);
+    };
+    $("aiGradeCloseBtn").onclick = () => $("ai-grade-modal").classList.add("hidden");
+    $("ai-grade-modal").onclick = (e) => {
+      if (e.target === $("ai-grade-modal")) $("ai-grade-modal").classList.add("hidden");
+    };
+    $("aiGradeQuestion").onchange = () => syncAiGradeModalFields(true);
+    $("aiGradeScope").onchange = () => syncAiGradeModalFields(false);
+    $("aiGradeSelfScore").oninput = () => syncAiGradeModalFields(false);
+    $("aiGradeCopyBtn").onclick = async () => {
+      const payload = getCurrentAiGradePayload();
+      const copied = await copyTextToClipboard(payload.body);
+      const noticeEl = $("aiGradeNotice");
+      noticeEl.textContent = copied
+        ? "Issue body copied to clipboard! Paste it into the GitHub Issue body and click Submit new issue."
+        : "Unable to copy automatically — please copy from the Export tab.";
+      noticeEl.classList.remove("hidden");
+    };
+    $("aiGradeOpenBtn").onclick = async () => {
+      const qid = $("aiGradeQuestion").value || "Q1";
+      const essay = (state && state.essays && state.essays[qid]) || "";
+      if (!essay.trim()) {
+        const warnEl = $("aiGradeWarning");
+        warnEl.textContent = `Please write your essay for ${qid} before opening a GitHub grading issue.`;
+        warnEl.classList.remove("hidden");
+        return;
+      }
+      const payload = getCurrentAiGradePayload();
+      const noticeEl = $("aiGradeNotice");
+      if (payload.exceedsUrlLimit) {
+        const copied = await copyTextToClipboard(payload.body);
+        noticeEl.textContent = copied
+          ? "Essay exceeded browser URL length limit (~6,500 chars). Full Issue body was copied to your clipboard — paste (Cmd+V / Ctrl+V) into the GitHub Issue body and click Submit new issue!"
+          : "Essay exceeded browser URL length limit (~6,500 chars). Click 'Copy Issue Body' and paste it into the GitHub Issue body.";
+        noticeEl.classList.remove("hidden");
+        window.open(payload.fallbackUrl, "_blank", "noopener,noreferrer");
+      } else {
+        noticeEl.textContent = "Opened prefilled GitHub Issue! Click the green 'Submit new issue' button on GitHub — the AI AP Reader will reply in ~30–60s.";
+        noticeEl.classList.remove("hidden");
+        window.open(payload.fullUrl, "_blank", "noopener,noreferrer");
+      }
+    };
+
     $("downloadMdBtn").onclick = () => {
       const ex = getExam();
       const dateStr = new Date().toISOString().slice(0, 10);
@@ -1246,7 +1452,7 @@ ${frqBlocks}`;
 
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
-        ["helpModal", "navModal", "notesModal", "hlPopover", "directionsPopover"].forEach((id) => {
+        ["ai-grade-modal", "helpModal", "navModal", "notesModal", "hlPopover", "directionsPopover"].forEach((id) => {
           $(id).classList.add("hidden");
         });
         return;

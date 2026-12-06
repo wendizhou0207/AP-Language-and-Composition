@@ -375,6 +375,7 @@
           <h3>Export to AP Lang Tutor Agent</h3>
           <p class="muted">Save this submission to <code>student/submissions/</code> or copy the grading prompt directly into the AP Lang Tutor chat for strict 3-pass rubric grading &amp; error-log tracking.</p>
           <div class="export-actions">
+            <button id="exportAiGradeBtn" class="btn btn-ai-grade" type="button">✦ AI AP Reader 批改 (GitHub)</button>
             <button id="downloadMdBtn" class="btn btn-primary" type="button">Download Submission (.md)</button>
             <button id="downloadJsonBtn" class="btn btn-outline" type="button">Download Raw Data (.json)</button>
             <button id="copyTutorPromptBtn" class="btn btn-outline" type="button">Copy Tutor Grading Prompt</button>
@@ -433,6 +434,65 @@
           <li><strong>Section II (FRQ):</strong> Switch Q1/Q2/Q3 tabs at the top (or <strong>Prompt / Source A–F</strong> in Q1). Your essays &amp; scratchpad auto-save continuously.</li>
           <li><strong>Keyboard Shortcuts (MCQ):</strong> <kbd>A</kbd>–<kbd>E</kbd> pick choice · <kbd>←</kbd> / <kbd>→</kbd> prev/next · <kbd>M</kbd> mark for review · <kbd>Esc</kbd> close popups.</li>
         </ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- AI AP READER GRADER MODAL (OPTION 3: GITHUB ACTIONS) -->
+  <div id="ai-grade-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="aiGradeModalTitle">
+    <div class="modal-card ai-grade-card">
+      <div class="modal-head">
+        <div class="ai-modal-title-wrap">
+          <span class="pill pill-navy">GitHub Actions</span>
+          <h3 id="aiGradeModalTitle">AI AP Reader 批改 (GitHub)</h3>
+        </div>
+        <button id="aiGradeCloseBtn" class="bb-mini-btn" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="ai-grade-body">
+        <div class="ai-meta-strip">
+          <div class="ai-meta-item">
+            <span class="ai-meta-label">Exam</span>
+            <strong id="aiGradeExamDisplay">—</strong>
+            <code id="aiGradeExamIdBadge" class="ai-code-badge">—</code>
+          </div>
+          <div class="ai-meta-item">
+            <label class="ai-meta-label" for="aiGradeQuestion">Question</label>
+            <select id="aiGradeQuestion" class="ai-input">
+              <option value="Q1">Q1 — Synthesis</option>
+              <option value="Q2">Q2 — Rhetorical Analysis</option>
+              <option value="Q3">Q3 — Argument</option>
+            </select>
+          </div>
+          <div class="ai-meta-item ai-meta-wc">
+            <span class="ai-meta-label">Essay Length</span>
+            <strong id="aiGradeWordCount">0 words</strong>
+          </div>
+        </div>
+
+        <div class="ai-form-grid">
+          <div class="ai-field">
+            <label for="aiGradeScope">Grading Scope / 批改范围</label>
+            <select id="aiGradeScope" class="ai-input">
+              <option value="Full Essay">Full Essay (默认全篇)</option>
+              <option value="Intro + BP1">Intro + BP1 (仅首段+主体段1 专项批改)</option>
+            </select>
+          </div>
+          <div class="ai-field">
+            <label for="aiGradeSelfScore">Optional Self-Score / 自评分数</label>
+            <input id="aiGradeSelfScore" class="ai-input" type="text" maxlength="24" placeholder="e.g. A1 B2 C0 (blank → N/A)" />
+          </div>
+        </div>
+
+        <p class="ai-grade-note">
+          Clicking <strong>Open GitHub Issue to Grade</strong> opens a prefilled Issue (label <code>ap-grade</code>) on GitHub; click green <strong>Submit new issue</strong> and the AI AP Reader will reply in ~30–60s using your private GitHub Secret <code>GEMINI_API_KEY</code> (never exposed in the browser).
+        </p>
+
+        <div id="aiGradeWarning" class="ai-grade-banner ai-banner-warn hidden"></div>
+        <div id="aiGradeNotice" class="ai-grade-banner ai-banner-info hidden"></div>
+      </div>
+      <div class="modal-foot ai-grade-foot">
+        <button id="aiGradeCopyBtn" class="btn btn-outline" type="button">Copy Issue Body</button>
+        <button id="aiGradeOpenBtn" class="btn btn-primary" type="button">Open GitHub Issue to Grade →</button>
       </div>
     </div>
   </div>
