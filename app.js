@@ -31,6 +31,7 @@
   const AI_GRADE_REPO_ISSUES_URL = "https://github.com/wendizhou0207/AP-Language-and-Composition/issues/new";
   const AI_GRADE_LABEL = "ap-grade";
   const AI_GRADE_MAX_URL_LEN = 6500;
+  const DEFAULT_WORKER_URL = "https://ap-lang-grader.wendizhou0207.workers.dev";
   const WORKER_URL_KEY = "ap_lang_worker_url_v1";
   const WORKER_PASSCODE_KEY = "ap_lang_worker_passcode_v1";
   const WORKER_PASSCODE_SESSION_KEY = "ap_lang_worker_passcode_session_v1";
@@ -1599,6 +1600,7 @@ ${frqBlocks}`;
     ISSUE_BASE_URL: AI_GRADE_REPO_ISSUES_URL,
     LABEL: AI_GRADE_LABEL,
     MAX_URL_LENGTH: AI_GRADE_MAX_URL_LEN,
+    DEFAULT_WORKER_URL,
     buildIssuePayload: buildAiGradeIssuePayload,
     normalizeWorkerUrl,
     buildPromptContext,
@@ -1621,9 +1623,10 @@ ${frqBlocks}`;
 
   function getSavedWorkerUrl() {
     try {
-      return normalizeWorkerUrl(localStorage.getItem(WORKER_URL_KEY) || "");
+      const saved = normalizeWorkerUrl(localStorage.getItem(WORKER_URL_KEY) || "");
+      return saved || DEFAULT_WORKER_URL;
     } catch (_) {
-      return "";
+      return DEFAULT_WORKER_URL;
     }
   }
 
@@ -1682,7 +1685,9 @@ ${frqBlocks}`;
     if (!box || !formWrap || !toggleBtn || !statusText) return;
 
     const url = normalizeWorkerUrl(($("aiWorkerUrl") && $("aiWorkerUrl").value) || getSavedWorkerUrl());
+    const passcode = ($("aiWorkerPasscode") && $("aiWorkerPasscode").value) || getSavedWorkerPasscode();
     const hasUrl = Boolean(url);
+    const hasPasscode = Boolean(passcode);
     let hostLabel = "";
     if (hasUrl) {
       try {
@@ -1696,9 +1701,13 @@ ${frqBlocks}`;
       dot.classList.toggle("dot-connected", hasUrl);
       dot.classList.toggle("dot-unconfigured", !hasUrl);
     }
-    statusText.textContent = hasUrl
-      ? `已连接 Worker (${hostLabel}) · 修改设置`
-      : "未配置 Cloudflare Worker · 请填写 Worker URL 与口令";
+    if (!hasUrl) {
+      statusText.textContent = "未配置 Cloudflare Worker · 请填写 Worker URL 与口令";
+    } else if (!hasPasscode) {
+      statusText.textContent = `已预填 Worker (${hostLabel}) · 请输入访问口令`;
+    } else {
+      statusText.textContent = `已连接 Worker (${hostLabel}) · 口令已就绪`;
+    }
 
     box.classList.toggle("expanded", workerSettingsExpanded);
     formWrap.classList.toggle("hidden", !workerSettingsExpanded);
@@ -1707,6 +1716,7 @@ ${frqBlocks}`;
 
   function initWorkerSettingsUi() {
     const savedUrl = getSavedWorkerUrl();
+    const savedPasscode = getSavedWorkerPasscode();
     let publicFlag = false;
     try {
       publicFlag = localStorage.getItem(WORKER_PUBLIC_DEVICE_KEY) === "1";
@@ -1714,10 +1724,10 @@ ${frqBlocks}`;
 
     if ($("aiWorkerUrl")) $("aiWorkerUrl").value = savedUrl;
     if ($("aiWorkerPublicDevice")) $("aiWorkerPublicDevice").checked = publicFlag;
-    if ($("aiWorkerPasscode")) $("aiWorkerPasscode").value = getSavedWorkerPasscode();
+    if ($("aiWorkerPasscode")) $("aiWorkerPasscode").value = savedPasscode;
 
-    // Auto-expand ONLY if Worker URL is not saved yet; collapse to 1-line badge once saved
-    workerSettingsExpanded = !savedUrl;
+    // Keep settings expanded until both Worker URL and Access Passcode are configured
+    workerSettingsExpanded = !savedUrl || !savedPasscode;
     updateWorkerSettingsBarUi();
   }
 

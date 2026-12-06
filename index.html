@@ -496,8 +496,8 @@
           <div id="aiWorkerSettingsBox" class="ai-worker-box">
             <div class="ai-worker-bar">
               <div id="aiWorkerStatusBadge" class="ai-worker-status">
-                <span class="ai-status-dot dot-unconfigured"></span>
-                <span id="aiWorkerStatusText">未配置 Cloudflare Worker · 点击下方填写</span>
+                <span class="ai-status-dot dot-connected"></span>
+                <span id="aiWorkerStatusText">已预填 Worker (ap-lang-grader.wendizhou0207.workers.dev) · 请输入访问口令</span>
               </div>
               <button id="aiWorkerToggleBtn" class="btn btn-small btn-ghost" type="button">收起设置</button>
             </div>
@@ -505,7 +505,7 @@
               <div class="ai-form-grid">
                 <div class="ai-field">
                   <label for="aiWorkerUrl">Cloudflare Worker URL</label>
-                  <input id="aiWorkerUrl" class="ai-input" type="url" placeholder="https://ap-lang-grader.xxx.workers.dev" autocomplete="off" />
+                  <input id="aiWorkerUrl" class="ai-input" type="url" value="https://ap-lang-grader.wendizhou0207.workers.dev" placeholder="https://ap-lang-grader.wendizhou0207.workers.dev" autocomplete="off" />
                 </div>
                 <div class="ai-field">
                   <label for="aiWorkerPasscode">Access Passcode / 访问口令</label>
